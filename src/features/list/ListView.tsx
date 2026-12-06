@@ -58,7 +58,7 @@ export function ListView() {
     });
 
     result = result.slice().sort((a, b) => {
-      let comparison = 0;
+      let comparison: number;
       if (sortKey === 'date') comparison = (a.start ?? '9999').localeCompare(b.start ?? '9999');
       else if (sortKey === 'priority') comparison = priorityScore(a) - priorityScore(b);
       else if (sortKey === 'title') comparison = a.title.localeCompare(b.title);
@@ -297,167 +297,116 @@ export function ListView() {
                 <Checkbox
                   checked={allSelected}
                   onChange={() =>
-                    setSelection(allSelected ? new Set() : new Set(filtered.map((i) => i.id)))
+                    setSelection(
+                      allSelected ? new Set() : new Set(filtered.map((i) => i.id)),
+                    )
                   }
                   aria-label="Select all"
                 />
               </span>
-              <div
-                role="columnheader"
-                aria-sort={sortDirection('title')}
-                className="flex min-w-0 items-center"
-              >
-                <button
-                  type="button"
-                  className="flex items-center gap-1 text-left"
-                  onClick={() => toggleSort('title')}
-                >
-                  Item <ArrowUpDown size={12} />
-                </button>
-              </div>
-              <span role="columnheader" className="hidden xl:block">
-                List
-              </span>
-              <div
-                role="columnheader"
-                aria-sort={sortDirection('priority')}
-                className="flex items-center"
-              >
-                <button
-                  type="button"
-                  className="flex items-center gap-1"
-                  onClick={() => toggleSort('priority')}
-                >
-                  Priority <ArrowUpDown size={12} />
-                </button>
-              </div>
-              <span role="columnheader">Status</span>
-              <div
-                role="columnheader"
-                aria-sort={sortDirection('date')}
-                className="flex items-center"
-              >
-                <button
-                  type="button"
-                  className="flex items-center gap-1"
-                  onClick={() => toggleSort('date')}
-                >
-                  Date <ArrowUpDown size={12} />
-                </button>
-              </div>
+              <SortHeader
+                label="Item"
+                active={sortKey === 'title'}
+                direction={sortDirection('title')}
+                onClick={() => toggleSort('title')}
+              />
+              <SortHeader
+                label="List"
+                active={sortKey === 'date'}
+                direction={sortDirection('date')}
+                onClick={() => toggleSort('date')}
+                className="hidden xl:flex"
+              />
+              <SortHeader
+                label="Due"
+                active={sortKey === 'date'}
+                direction={sortDirection('date')}
+                onClick={() => toggleSort('date')}
+              />
+              <SortHeader
+                label="Priority"
+                active={sortKey === 'priority'}
+                direction={sortDirection('priority')}
+                onClick={() => toggleSort('priority')}
+              />
+              <SortHeader
+                label="Status"
+                active={sortKey === 'created'}
+                direction={sortDirection('created')}
+                onClick={() => toggleSort('created')}
+              />
             </div>
           </div>
-
-          <div className="flex-1 overflow-y-auto">
-            <div role="rowgroup">
-              {filtered.map((item) => {
-                const list = lists.find((l) => l.id === item.listId);
-                const quadrant = quadrantOf(item);
-                return (
-                  <div
-                    key={item.id}
-                    role="row"
-                    className={cn(
-                      'grid grid-cols-1 items-center gap-2 border-b border-border px-3 py-2 hover:bg-elevated md:gap-3',
-                      TABLE_GRID,
-                    )}
-                  >
-                    <span role="cell" className="flex items-center">
-                      <Checkbox
-                        checked={selection.has(item.id)}
-                        onChange={() => toggleSelection(item.id)}
-                        aria-label={`Select ${item.title}`}
-                      />
-                    </span>
-                    <div role="cell" className="min-w-0">
-                      <button
-                        type="button"
-                        className="block w-full text-left"
-                        onClick={() => openEditor(item)}
-                      >
-                        <div
-                          className={cn(
-                            'truncate text-sm font-medium text-fg',
-                            item.status === 'done' && 'text-muted line-through',
-                          )}
-                        >
-                          {item.title || 'Untitled'}
-                        </div>
-                        <div className="flex items-center gap-1.5 text-[11px] text-muted">
-                          <Badge tone="muted" className="px-1 py-0 text-[10px]">
-                            {ITEM_KIND_LABELS[item.kind]}
-                          </Badge>
-                          {item.tags.slice(0, 2).map((tag) => (
-                            <span key={tag}>#{tag}</span>
-                          ))}
-                        </div>
-                      </button>
-                    </div>
-                    <span role="cell" className="hidden truncate text-xs text-muted xl:block">
-                      {list?.name ?? '—'}
-                    </span>
-                    <span role="cell" className="flex items-center gap-1">
-                      <Badge
-                        tone={quadrant === 'q1' ? 'danger' : quadrant === 'q2' ? 'accent' : 'muted'}
-                      >
-                        {quadrant.toUpperCase()}
-                      </Badge>
-                    </span>
-                    <span role="cell" className="flex items-center">
-                      <span
-                        className={cn(
-                          'whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-medium',
-                          statusClasses(item.status),
-                        )}
-                      >
-                        {ITEM_STATUS_LABELS[item.status]}
-                      </span>
-                    </span>
-                    <span role="cell" className="truncate whitespace-nowrap text-xs text-muted">
-                      {item.start?.slice(0, 10) ?? ''}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-            {filtered.length === 0 &&
-              (hasActiveFilter ? (
-                <EmptyState
-                  className="m-4"
-                  icon={<Search size={20} />}
-                  title="No items match"
-                  description="Adjust filters or add a new item."
-                  action={
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() =>
-                        setFilters({
-                          search: '',
-                          kinds: [],
-                          statuses: [],
-                          listId: null,
-                          tags: [],
-                        })
-                      }
-                    >
-                      Reset filters
-                    </Button>
-                  }
-                />
-              ) : (
-                <EmptyState
-                  className="m-4"
-                  icon={<ListTodo size={20} />}
-                  title="No items yet"
-                  description="Add your first task, event or note to get started."
-                  action={
-                    <Button variant="outline" size="sm" onClick={createFirstItem}>
+          <div role="rowgroup" className="min-h-0 flex-1 overflow-y-auto">
+            {filtered.length === 0 ? (
+              <EmptyState
+                icon={<ListTodo size={28} />}
+                title={hasActiveFilter ? 'No items match these filters' : 'No items yet'}
+                description={
+                  hasActiveFilter
+                    ? 'Clear the search or filters to see everything again.'
+                    : 'Add a task, event or note to get started.'
+                }
+                action={
+                  hasActiveFilter ? undefined : (
+                    <Button variant="primary" size="sm" onClick={createFirstItem}>
                       <Plus size={14} /> Add item
                     </Button>
-                  }
-                />
-              ))}
+                  )
+                }
+              />
+            ) : (
+              filtered.map((item) => (
+                <div
+                  key={item.id}
+                  role="row"
+                  className={cn(
+                    'grid grid-cols-1 gap-3 border-b border-border px-3 py-2 text-sm last:border-b-0 hover:bg-elevated',
+                    TABLE_GRID,
+                  )}
+                >
+                  <span role="cell" className="flex items-center">
+                    <Checkbox
+                      checked={selection.has(item.id)}
+                      onChange={() => toggleSelection(item.id)}
+                      aria-label={`Select ${item.title}`}
+                    />
+                  </span>
+                  <span role="cell" className="flex min-w-0 items-center gap-2">
+                    <span className={cn('truncate', item.status === 'done' && 'line-through')}>
+                      {item.title}
+                    </span>
+                    {item.tags.map((tag) => (
+                      <Badge key={tag} tone="muted">
+                        {tag}
+                      </Badge>
+                    ))}
+                  </span>
+                  <span role="cell" className="hidden truncate text-xs text-muted xl:block">
+                    {lists.find((l) => l.id === item.listId)?.name ?? 'Inbox'}
+                  </span>
+                  <span role="cell" className="text-xs text-muted">
+                    {item.start ? formatISODate(new Date(item.start)) : '—'}
+                  </span>
+                  <span role="cell" className="flex items-center gap-1 text-xs text-muted">
+                    <span className="tabular-nums">{priorityScore(item)}</span>
+                    <span className="text-[10px] uppercase">
+                      {quadrantOf(item) === null ? '' : `Q${quadrantOf(item)}`}
+                    </span>
+                  </span>
+                  <span role="cell">
+                    <span
+                      className={cn(
+                        'inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium',
+                        statusClasses(item.status),
+                      )}
+                    >
+                      {ITEM_STATUS_LABELS[item.status]}
+                    </span>
+                  </span>
+                </div>
+              ))
+            )}
           </div>
         </div>
       </div>
@@ -482,11 +431,38 @@ function ListButton({
       onClick={onClick}
       className={cn(
         'flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-sm',
-        active ? 'bg-accent-soft text-accent' : 'text-fg hover:bg-elevated',
+        active ? 'bg-accent-soft font-medium text-accent' : 'text-muted hover:bg-elevated',
       )}
     >
       <span className="truncate">{label}</span>
-      <span className="text-xs text-muted">{count}</span>
+      <span className="tabular-nums text-xs">{count}</span>
+    </button>
+  );
+}
+
+function SortHeader({
+  label,
+  active,
+  direction,
+  onClick,
+  className,
+}: {
+  label: string;
+  active: boolean;
+  direction: 'ascending' | 'descending' | 'none';
+  onClick: () => void;
+  label2?: string;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-sort={direction}
+      className={cn('flex items-center gap-1 text-left', className)}
+    >
+      {label}
+      <ArrowUpDown size={12} className={cn(!active && 'opacity-40')} />
     </button>
   );
 }
