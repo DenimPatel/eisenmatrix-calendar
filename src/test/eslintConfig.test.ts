@@ -13,7 +13,8 @@ describe('eslint config', () => {
   it('enables no-explicit-any for TypeScript sources', async () => {
     const eslint = new ESLint({ cwd: process.cwd() });
     const config = await eslint.calculateConfigForFile('src/fixture.ts');
-    expect(config.rules?.[RULE]?.[0]).toBeGreaterThan(0);
+    expect(config).toBeDefined();
+    expect(config?.rules?.[RULE]?.[0]).toBeGreaterThan(0);
   });
 
   it('flags an explicit any', async () => {
