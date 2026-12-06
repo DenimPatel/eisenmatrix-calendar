@@ -48,7 +48,7 @@ export function Tabs<T extends string>({
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (!tabs.length) return;
-    let next = activeIndex;
+    let next: number;
     if (event.key === 'ArrowRight') next = (activeIndex + 1) % tabs.length;
     else if (event.key === 'ArrowLeft') next = (activeIndex - 1 + tabs.length) % tabs.length;
     else if (event.key === 'Home') next = 0;
