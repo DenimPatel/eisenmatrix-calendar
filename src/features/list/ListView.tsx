@@ -58,7 +58,7 @@ export function ListView() {
     });
 
     result = result.slice().sort((a, b) => {
-      let comparison = 0;
+      let comparison: number;
       if (sortKey === 'date') comparison = (a.start ?? '9999').localeCompare(b.start ?? '9999');
       else if (sortKey === 'priority') comparison = priorityScore(a) - priorityScore(b);
       else if (sortKey === 'title') comparison = a.title.localeCompare(b.title);
