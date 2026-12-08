@@ -296,6 +296,29 @@ describe('backup', () => {
     );
   });
 
+  it.each([
+    ['America/New_York', '2026-12-08T01:00:00Z', '2026-12-07'],
+    ['Asia/Tokyo', '2026-12-07T23:00:00Z', '2026-12-08'],
+  ])('uses the local date in export filenames in %s', (zone, instant, expectedDate) => {
+    vi.stubEnv('TZ', zone);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date(instant));
+      expect(timestampedName('eisenmatrix-backup', 'json')).toBe(
+        `eisenmatrix-backup-${expectedDate}.json`,
+      );
+      expect(timestampedName('eisenmatrix-items', 'csv')).toBe(
+        `eisenmatrix-items-${expectedDate}.csv`,
+      );
+      expect(timestampedName('eisenmatrix-calendar', 'ics')).toBe(
+        `eisenmatrix-calendar-${expectedDate}.ics`,
+      );
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
+  });
+
   describe('parentId remapping on duplicate', () => {
     const parent = { ...item('p', 'Parent'), parentId: null };
     const child = { ...item('c', 'Child'), parentId: 'p' };

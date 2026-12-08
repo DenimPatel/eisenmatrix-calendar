@@ -1,3 +1,4 @@
+import { formatISODate } from './date';
 import { newId } from './id';
 import { validateItem } from './itemValidation';
 import type { Item, List } from '@/types';
@@ -176,6 +177,6 @@ export function pickFile(accept: string): Promise<File | null> {
 }
 
 export function timestampedName(prefix: string, extension: string): string {
-  const stamp = new Date().toISOString().slice(0, 10);
+  const stamp = formatISODate(new Date());
   return `${prefix}-${stamp}.${extension}`;
 }
