@@ -126,4 +126,4 @@ Pushing to `main` builds and publishes to GitHub Pages. The base path, PWA manif
 
 ## License
 
-MIT
+[MIT](./LICENSE)
