@@ -195,6 +195,34 @@ describe('csv', () => {
     expect(starts).not.toContain(5);
   });
 
+  it('neutralises spreadsheet formula injection on export (CWE-1236)', () => {
+    const evil = normalizeItem(
+      createItem({ kind: 'task', title: '=HYPERLINK("http://evil.example","click")' }),
+    );
+    const csv = itemsToCSV([evil]);
+    expect(csv).toContain(`"'=HYPERLINK(""http://evil.example"",""click"")"`);
+    expect(csv).not.toContain(',"=HYPERLINK');
+  });
+
+  it('prefixes every risky leading character with an apostrophe', () => {
+    for (const lead of ['=', '+', '-', '@', '\t', '\r']) {
+      const text = toCSV([{ name: `${lead}formula` }]);
+      const [, row] = parseCSV(text);
+      expect(row[0]).toBe(`'${lead}formula`);
+    }
+  });
+
+  it('leaves a normal title unchanged on export', () => {
+    const text = toCSV([{ name: 'Renew licence' }]);
+    expect(text).toContain('Renew licence');
+    expect(text).not.toContain("'Renew");
+  });
+
+  it('keeps a leading apostrophe in the original title on import', () => {
+    const [item] = csvToItems("id,kind,title\r\nq-1,task,'=not a formula").items;
+    expect(item.title).toBe("'=not a formula");
+  });
+
   it('warns and toasts, then falls back, for an unreadable JSON field', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     useUiStore.setState({ toasts: [] });
