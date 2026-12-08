@@ -3,13 +3,27 @@ import { newId } from './id';
 import { reportFailure } from './reportFailure';
 import { validateItem } from './itemValidation';
 
+/**
+ * Leading characters that spreadsheet apps treat as the start of a formula
+ * (CWE-1236). A cell beginning with one of these is prefixed with an
+ * apostrophe on export so Excel, LibreOffice and Google Sheets display it
+ * as text instead of evaluating it. Export only: import keeps the original
+ * title, so a leading apostrophe is never stripped on the way back in.
+ */
+const RISKY_LEAD = /^[=+\-@\t\r]/;
+
+function sanitizeCell(value: string): string {
+  return RISKY_LEAD.test(value) ? `'${value}` : value;
+}
+
 /** RFC-4180 CSV serialiser. Handles quotes, commas and newlines. */
 export function toCSV(rows: Record<string, unknown>[], headers?: string[]): string {
   const cols = headers ?? [...new Set(rows.flatMap((row) => Object.keys(row)))];
   const escape = (value: unknown): string => {
     if (value === undefined || value === null) return '';
     const str = typeof value === 'object' ? JSON.stringify(value) : String(value);
-    return /[",\n\r]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+    const safe = sanitizeCell(str);
+    return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
   };
   const lines = [cols.map(escape).join(',')];
   for (const row of rows) lines.push(cols.map((col) => escape(row[col])).join(','));
