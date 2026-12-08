@@ -63,6 +63,9 @@ npm install
 npm run dev      # http://localhost:3000/eisenmatrix-calendar/
 ```
 
+The dev server listens on localhost only. To test from another device on your network,
+opt in with `npm run dev -- --host`.
+
 ### Build & preview
 
 ```bash
