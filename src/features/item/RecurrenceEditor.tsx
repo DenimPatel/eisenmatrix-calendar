@@ -29,11 +29,15 @@ export function RecurrenceEditor({ value, start, weekStartsOn, onChange }: Recur
 
   const toggleWeekday = (day: number) => {
     if (!value) return;
-    const current = new Set(value.byWeekday ?? [startDate.getDay()]);
-    if (current.has(day)) current.delete(day);
-    else current.add(day);
+    const current = new Set(value.byWeekday?.length ? value.byWeekday : [startDate.getDay()]);
+    if (current.has(day)) {
+      if (current.size === 1) return;
+      current.delete(day);
+    } else current.add(day);
     update({ byWeekday: [...current].sort((a, b) => a - b) });
   };
+
+  const selectedWeekdays = value?.byWeekday?.length ? value.byWeekday : [startDate.getDay()];
 
   const endMode = value?.until ? 'until' : value?.count ? 'count' : 'never';
 
@@ -73,16 +77,18 @@ export function RecurrenceEditor({ value, start, weekStartsOn, onChange }: Recur
             <Field label="On days">
               <div className="flex gap-1">
                 {WEEKDAY_SHORT.map((label, day) => {
-                  const active = (value.byWeekday ?? [startDate.getDay()]).includes(day);
+                  const active = selectedWeekdays.includes(day);
+                  const isSoleSelected = active && selectedWeekdays.length === 1;
                   return (
                     <button
                       key={day}
                       type="button"
                       aria-label={WEEKDAY_FULL[day]}
                       aria-pressed={active}
+                      disabled={isSoleSelected}
                       onClick={() => toggleWeekday(day)}
                       className={cn(
-                        'h-8 w-8 rounded-full text-xs font-semibold transition-colors',
+                        'h-8 w-8 rounded-full text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60',
                         active
                           ? 'bg-accent text-accent-fg'
                           : 'bg-surface text-muted hover:bg-border',
@@ -93,6 +99,9 @@ export function RecurrenceEditor({ value, start, weekStartsOn, onChange }: Recur
                   );
                 })}
               </div>
+              {selectedWeekdays.length === 1 && (
+                <p className="mt-1.5 text-xs text-muted">At least one day must stay selected.</p>
+              )}
             </Field>
           )}
 
@@ -169,11 +178,7 @@ export function RecurrenceEditor({ value, start, weekStartsOn, onChange }: Recur
           {value.exceptions.length > 0 && (
             <div className="flex items-center justify-between text-xs text-muted">
               <span>{value.exceptions.length} skipped occurrence(s)</span>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => update({ exceptions: [], overrides: {} })}
-              >
+              <Button variant="ghost" size="sm" onClick={() => update({ exceptions: [] })}>
                 Reset
               </Button>
             </div>
