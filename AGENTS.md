@@ -39,12 +39,17 @@ npm run preview      # preview the production build
 npm run typecheck    # tsc --noEmit
 npm run lint         # eslint .
 npm run format       # prettier --write .
+npm run format:check # prettier --check .
 npm run test         # vitest run
 npm run test:watch   # vitest
+npm run check        # typecheck + lint + format:check + test
 ```
 
-Always run `npm run typecheck`, `npm run lint` and `npm run test` before finishing a change.
-The build is only considered healthy if all three pass.
+Always run `npm run typecheck`, `npm run lint`, `npm run format:check` and `npm run test`
+before finishing a change — `npm run check` runs all four sequentially. The build is only
+considered healthy if all four pass. CI additionally runs `npm audit --audit-level=critical`
+and `npm run build` (`.github/workflows/ci.yml`) beyond local `npm run check`, so
+`npm run check` is not the full CI gate.
 
 ### Browser verification against a preview build
 
