@@ -24,7 +24,9 @@ const GOALS_LIMIT = 4;
 type CollapsibleSection = 'overdue' | 'bills' | 'goals';
 
 function isBillUnpaid(occ: Occurrence): occ is Occurrence & { item: BillItem } {
-  return occ.item.kind === 'bill' && !occ.item.data.payments?.[occ.occKey];
+  return (
+    occ.item.kind === 'bill' && occ.status !== 'cancelled' && !occ.item.data.payments?.[occ.occKey]
+  );
 }
 
 function MoreControl({
@@ -114,7 +116,7 @@ export function TodayView() {
 
   const unpaidBills = weekAhead.filter(isBillUnpaid);
 
-  const agenda = todays.filter((occ) => occ.item.kind !== 'habit');
+  const agenda = todays.filter((occ) => occ.item.kind !== 'habit' && occ.status !== 'cancelled');
 
   const nextUp = selectNextUp(agenda);
 
