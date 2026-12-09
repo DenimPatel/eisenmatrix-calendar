@@ -36,6 +36,11 @@ import {
 } from '@/db/migrations/legacyTasks';
 import { DEFAULT_SETTINGS, type AppSettings, type ThemePreference } from '@/types';
 import { traceFailure } from '@/lib/failureTrace';
+import {
+  DEFAULT_STORAGE_PERSISTENCE_STATE,
+  STORAGE_PERSISTENCE_KEY,
+  type StoragePersistenceState,
+} from '@/lib/storage';
 import { cn } from '@/lib/cn';
 
 function describeError(error: unknown): string {
@@ -79,6 +84,10 @@ export function SettingsView() {
   const items = useItems(true);
   const lists = useLists();
   const settings = useSetting<AppSettings>('app', DEFAULT_SETTINGS);
+  const storagePersistence = useSetting<StoragePersistenceState>(
+    STORAGE_PERSISTENCE_KEY,
+    DEFAULT_STORAGE_PERSISTENCE_STATE,
+  );
   const theme = useUiStore((s) => s.theme);
   const setTheme = useUiStore((s) => s.setTheme);
   const pushToast = useUiStore((s) => s.pushToast);
@@ -135,8 +144,16 @@ export function SettingsView() {
 
   const createSnapshot = async () => {
     await backupRepo.add('manual', JSON.stringify(buildBackup(items, lists)));
+    await backupRepo.prune(5);
     await refreshSnapshots();
     pushToast({ message: 'Snapshot saved on this device', tone: 'success' });
+  };
+
+  const dismissStorageWarning = async () => {
+    await settingsRepo.set(STORAGE_PERSISTENCE_KEY, {
+      persisted: storagePersistence.persisted,
+      dismissed: true,
+    } satisfies StoragePersistenceState);
   };
 
   const restoreSnapshot = async () => {
@@ -358,6 +375,26 @@ export function SettingsView() {
           {items.length} items · {lists.length} lists · {backupCount} local snapshots · backup
           format v{BACKUP_VERSION}
         </p>
+
+        {!storagePersistence.persisted && !storagePersistence.dismissed ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300"
+          >
+            <span>
+              Your browser may clear this app&apos;s data under storage pressure — export a backup
+              to keep your data safe.
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => void dismissStorageWarning()}
+              aria-label="Dismiss storage warning"
+            >
+              Dismiss
+            </Button>
+          </div>
+        ) : null}
 
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" onClick={exportJSON}>

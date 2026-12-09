@@ -680,3 +680,83 @@ describe('SettingsView snapshots', () => {
     await unmount(mounted);
   });
 });
+
+describe('SettingsView snapshot pruning', () => {
+  async function clearBackups(): Promise<void> {
+    for (const row of await backupRepo.all()) await backupRepo.remove(row.id!);
+  }
+
+  it('prunes to the 5 newest snapshots after saving a manual snapshot', async () => {
+    await clearBackups();
+    for (const createdAt of [1_000, 2_000, 3_000, 4_000, 5_000]) {
+      await backupRepo.add('manual', JSON.stringify(buildBackup([], [])), createdAt);
+    }
+    const prune = vi.spyOn(backupRepo, 'prune');
+    const mounted = await mountSettings();
+    await drain();
+    expect(mounted.host.textContent).toContain('5 local snapshots');
+
+    const button = Array.from(mounted.host.querySelectorAll('button')).find(
+      (el) => el.textContent?.trim() === 'Save snapshot',
+    );
+    expect(button).toBeDefined();
+    await act(async () => {
+      button!.click();
+    });
+    await vi.waitFor(() => expect(messages()).toContain('Snapshot saved on this device'));
+    await drain();
+
+    expect(prune).toHaveBeenCalledWith(5);
+    const rows = await backupRepo.all();
+    expect(rows).toHaveLength(5);
+    expect(rows.map((r) => r.createdAt)).not.toContain(1_000);
+    expect(Math.max(...rows.map((r) => r.createdAt))).toBeGreaterThan(5_000);
+    expect(mounted.host.textContent).toContain('5 local snapshots');
+    await unmount(mounted);
+  });
+});
+
+describe('SettingsView storage warning', () => {
+  const KEY = 'storagePersistence';
+
+  async function dismissButton(host: HTMLElement): Promise<HTMLButtonElement | undefined> {
+    return Array.from(host.querySelectorAll('button')).find(
+      (el) => el.textContent?.trim() === 'Dismiss',
+    );
+  }
+
+  it('warns until dismissed, and the dismissal survives a remount', async () => {
+    await settingsRepo.set(KEY, { persisted: false, dismissed: false });
+    const mounted = await mountSettings();
+    await drain();
+
+    expect(mounted.host.textContent).toContain('may clear this app');
+    expect(mounted.host.textContent).toContain('export a backup');
+
+    const button = await dismissButton(mounted.host);
+    expect(button).toBeDefined();
+    await act(async () => {
+      button!.click();
+    });
+    await vi.waitFor(async () =>
+      expect(await settingsRepo.get(KEY, null)).toEqual({ persisted: false, dismissed: true }),
+    );
+    await drain();
+    expect(mounted.host.textContent).not.toContain('may clear this app');
+    await unmount(mounted);
+
+    const remounted = await mountSettings();
+    await drain();
+    expect(remounted.host.textContent).not.toContain('may clear this app');
+    await unmount(remounted);
+  });
+
+  it('does not warn when storage is persisted', async () => {
+    await settingsRepo.set(KEY, { persisted: true, dismissed: false });
+    const mounted = await mountSettings();
+    await drain();
+
+    expect(mounted.host.textContent).not.toContain('may clear this app');
+    await unmount(mounted);
+  });
+});
