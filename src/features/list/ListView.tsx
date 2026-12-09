@@ -144,6 +144,7 @@ export function ListView() {
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-[15rem_1fr]">
+      <h1 className="text-2xl font-bold text-fg col-span-full">Lists</h1>
       <aside className="card h-fit p-2">
         <div className="px-2 py-1 text-xs font-semibold uppercase tracking-wide text-muted">
           Lists
