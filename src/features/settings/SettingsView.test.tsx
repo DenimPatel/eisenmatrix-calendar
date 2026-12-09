@@ -990,6 +990,35 @@ describe('SettingsView snapshot pruning', () => {
   });
 });
 
+describe('SettingsView load sample data', () => {
+  async function loadSample(host: HTMLElement): Promise<void> {
+    const click = async (last: boolean) => {
+      const found = Array.from(host.querySelectorAll('button')).filter(
+        (el) => el.textContent?.trim() === 'Load sample data',
+      );
+      expect(found.length).toBeGreaterThan(0);
+      await act(async () => (last ? found[found.length - 1] : found[0]).click());
+      await drain();
+    };
+    await click(false);
+    await click(true);
+  }
+
+  it('confirms, seeds, toasts the real count and does not duplicate on reload', async () => {
+    const mounted = await mountSettings();
+    await drain();
+    await loadSample(mounted.host);
+    await vi.waitFor(() => expect(messages().some((m) => m.startsWith('Loaded '))).toBe(true));
+    await drain();
+    const count = Number(/Loaded (\d+)/.exec(messages().find((m) => m.startsWith('Loaded '))!)![1]);
+    expect(count).toBeGreaterThan(0);
+    expect(await itemRepo.count()).toBe(count);
+    await loadSample(mounted.host);
+    expect(await itemRepo.count()).toBe(count);
+    await unmount(mounted);
+  });
+});
+
 describe('SettingsView storage warning', () => {
   const KEY = 'storagePersistence';
 

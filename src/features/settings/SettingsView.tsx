@@ -4,6 +4,7 @@ import {
   FileJson,
   FileSpreadsheet,
   RefreshCw,
+  Sparkles,
   Trash2,
   Upload,
   CalendarClock,
@@ -31,6 +32,7 @@ import {
 import { csvToItems, itemsToCSV } from '@/lib/csv';
 import { itemsToICS } from '@/lib/ics';
 import { normalizeItem } from '@/domain/itemFactory';
+import { DEMO_SEED_KEY, buildSampleItems } from '@/lib/sampleData';
 import {
   LEGACY_MIGRATION_KEY,
   LEGACY_MIGRATION_VERSION,
@@ -107,6 +109,7 @@ export function SettingsView() {
   const [restoreTarget, setRestoreTarget] = useState<Snapshot | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Snapshot | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [confirmSample, setConfirmSample] = useState(false);
   const [importReport, setImportReport] = useState<string | null>(null);
   const [permission, setPermission] = useState<string>('default');
   const importDoneRef = useRef<HTMLButtonElement>(null);
@@ -294,6 +297,18 @@ export function SettingsView() {
     }
     setConfirmReset(false);
     pushToast({ message: 'All data cleared', tone: 'info' });
+  };
+
+  const loadSample = async () => {
+    try {
+      const sample = buildSampleItems();
+      await itemRepo.createMany(sample);
+      await settingsRepo.set(DEMO_SEED_KEY, { seededAt: Date.now() });
+      setConfirmSample(false);
+      pushToast({ message: `Loaded ${sample.length} sample items`, tone: 'success' });
+    } catch (error) {
+      pushToast({ message: `Sample data failed: ${describeError(error)}`, tone: 'error' });
+    }
   };
 
   const setNotifications = async (on: boolean) => {
@@ -486,6 +501,9 @@ export function SettingsView() {
           <Button variant="outline" size="sm" onClick={() => void importCSV()}>
             <Upload size={14} /> Import CSV
           </Button>
+          <Button variant="outline" size="sm" onClick={() => setConfirmSample(true)}>
+            <Sparkles size={14} /> Load sample data
+          </Button>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
@@ -560,6 +578,15 @@ export function SettingsView() {
         danger
         onConfirm={() => void deleteSnapshot()}
         onCancel={() => setDeleteTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={confirmSample}
+        title="Load sample data?"
+        message={`Add ${buildSampleItems().length} sample items (tasks, habits, bills, a goal and notes)? Existing items are kept; loading twice replaces the same sample items instead of duplicating them.`}
+        confirmLabel="Load sample data"
+        onConfirm={() => void loadSample()}
+        onCancel={() => setConfirmSample(false)}
       />
 
       <ConfirmDialog

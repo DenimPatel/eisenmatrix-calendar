@@ -6,7 +6,7 @@ EisenMatrix Calendar keeps them in one local-first app with one recurrence engin
 Unlike Todoist or Notion, there is no account, no server and no sync conflict —
 everything is in IndexedDB on your device.
 
-**Live demo:** [https://denimpatel.github.io/eisenmatrix-calendar/](https://denimpatel.github.io/eisenmatrix-calendar/)
+**[Try the live demo](https://denimpatel.github.io/eisenmatrix-calendar/?demo=1)** — opens with sample data loaded so every view starts populated.
 
 ![Today dashboard](./docs/screenshots/today.png)
 
