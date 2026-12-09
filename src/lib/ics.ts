@@ -89,7 +89,7 @@ export function recurrenceToRRule(rule: RecurrenceRule, dateOnlyStart: boolean):
   return parts.join(';');
 }
 
-function reminderToAlarm(reminder: Reminder, itemTitle: string): string[] {
+function reminderToAlarm(reminder: Reminder, itemTitle: string, itemStart: string): string[] {
   let trigger: string | null = null;
   if (typeof reminder.offsetMinutes === 'number') {
     const mins = reminder.offsetMinutes;
@@ -103,13 +103,25 @@ function reminderToAlarm(reminder: Reminder, itemTitle: string): string[] {
       hours || minutes ? `T${hours ? `${hours}H` : ''}${minutes ? `${minutes}M` : ''}` : '';
     trigger = abs === 0 ? 'PT0M' : `${sign}P${datePart}${timePart}`;
   } else if (reminder.timeOfDay) {
-    // Absolute time-of-day on an all-day item becomes a 0-minute alarm at start.
-    trigger = 'PT0M';
+    // `timeOfDay` is local time-of-day on the item's start day. A relative trigger
+    // (PT0M) on a VALUE=DATE event fires at midnight, so emit an absolute UTC
+    // DATE-TIME trigger instead; a malformed value falls back to PT0M.
+    const match = /^(\d{2}):(\d{2})$/.exec(reminder.timeOfDay);
+    const start = parseLocalDate(itemStart);
+    if (match && start) {
+      const at = new Date(start);
+      at.setHours(Number(match[1]), Number(match[2]), 0, 0);
+      trigger = `;VALUE=DATE-TIME:${stamp(at)}`;
+    } else {
+      trigger = 'PT0M';
+    }
   }
   if (!trigger) return [];
+  // `trigger` may carry a `;VALUE=...` parameter, which belongs before the colon.
+  const triggerLine = trigger.startsWith(';') ? `TRIGGER${trigger}` : `TRIGGER:${trigger}`;
   return [
     'BEGIN:VALARM',
-    `TRIGGER:${trigger}`,
+    triggerLine,
     'ACTION:DISPLAY',
     `DESCRIPTION:${escapeText(reminder.label ?? itemTitle)}`,
     'END:VALARM',
@@ -156,7 +168,7 @@ export function itemsToICS(items: Item[]): string {
     }
     if (item.recurrence) lines.push(`RRULE:${recurrenceToRRule(item.recurrence, !timed)}`);
     for (const reminder of item.reminders) {
-      lines.push(...reminderToAlarm(reminder, item.title));
+      lines.push(...reminderToAlarm(reminder, item.title, item.start));
     }
     lines.push('END:VEVENT');
   }
