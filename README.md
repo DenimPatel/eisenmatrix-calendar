@@ -8,6 +8,8 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3.4-38B2AC?logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
 
+**Live demo:** [https://denimpatel.github.io/eisenmatrix-calendar/](https://denimpatel.github.io/eisenmatrix-calendar/)
+
 ---
 
 ## Why
@@ -53,8 +55,18 @@ telemetry. It is 100% static and deploys to GitHub Pages.
 
 ### Prerequisites
 
-- Node.js 24 (latest LTS recommended)
+- Node.js 24 — `.nvmrc` pins `24` as the source of truth; `package.json`
+  `engines` requires Node `>=22.12.0`
 - npm
+
+If your shell's default `node` is older, switch to the pinned version first:
+
+```bash
+nvm install   # per .nvmrc, if Node 24 is not installed yet
+nvm use       # per .nvmrc
+```
+
+Or prepend a Node 24 install's `bin` directory to `PATH`.
 
 ### Install & run
 
@@ -79,10 +91,20 @@ GitHub Pages.
 ### Quality gates
 
 ```bash
-npm run typecheck   # tsc --noEmit (strict)
-npm run lint        # eslint .
-npm run test        # vitest run
+npm run typecheck     # tsc --noEmit (strict)
+npm run lint          # eslint .
+npm run format:check  # prettier --check .
+npm run test          # vitest run
 ```
+
+### Troubleshooting
+
+- **Engines-floor failure from an older shell Node:** if `npm install` or
+  `npm ci` fails the `engines` check because the shell's default `node`
+  predates `>=22.12.0`, switch to Node 24 (`nvm use`) and re-run.
+- **Node 22 `npm ci` lockfile trap:** Node 22 `npm ci` can fail with
+  `Missing: @typescript/typescript-win32-x64@… from lock file`. Do not edit
+  `package-lock.json`; switch to Node 24 and re-run `npm ci`.
 
 ---
 
@@ -124,6 +146,14 @@ See [AGENTS.md](./AGENTS.md) for a deeper architecture and contribution guide.
 
 Pushing to `main` builds and publishes to GitHub Pages. The base path, PWA manifest and
 `HashRouter` are configured for the repository subpath, so deep links work.
+
+---
+
+## Security and changelog
+
+- [SECURITY.md](./SECURITY.md) — supported versions, private vulnerability
+  reporting, and scope.
+- [CHANGELOG.md](./CHANGELOG.md) — release history.
 
 ---
 

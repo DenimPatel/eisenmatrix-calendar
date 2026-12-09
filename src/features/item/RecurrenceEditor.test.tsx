@@ -103,4 +103,81 @@ describe('RecurrenceEditor weekday picker', () => {
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ byWeekday: [1, 3] }));
     await mounted.unmount();
   });
+
+  it('disables the sole selected weekday and preserves it on save', async () => {
+    const onChange = vi.fn();
+    const rule = weeklyRule([1]);
+    const mounted = await mount(
+      <RecurrenceEditor
+        value={rule}
+        start="2026-07-13T09:00"
+        weekStartsOn={1}
+        onChange={onChange}
+      />,
+    );
+
+    const buttons = weekdayButtons(mounted.host);
+    expect(buttons[1].disabled).toBe(true);
+    expect(buttons.filter((b) => b.disabled)).toHaveLength(1);
+    expect(mounted.host.textContent).toContain('At least one day must stay selected.');
+    await act(async () => {
+      buttons[1].click();
+    });
+    const saved = onChange.mock.calls.at(-1)?.[0] ?? rule;
+    expect(saved.byWeekday).toEqual([1]);
+    await mounted.unmount();
+  });
+
+  it('renders the series weekday as selected for an empty byWeekday', async () => {
+    const onChange = vi.fn();
+    const mounted = await mount(
+      <RecurrenceEditor
+        value={weeklyRule([])}
+        start="2026-07-13T09:00"
+        weekStartsOn={1}
+        onChange={onChange}
+      />,
+    );
+
+    const buttons = weekdayButtons(mounted.host);
+    expect(buttons.map((b) => b.getAttribute('aria-pressed'))).toEqual([
+      'false',
+      'true',
+      'false',
+      'false',
+      'false',
+      'false',
+      'false',
+    ]);
+    await act(async () => {
+      buttons[3].click();
+    });
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ byWeekday: [1, 3] }));
+    await mounted.unmount();
+  });
+
+  it('Reset (skipped) clears only exceptions and keeps overrides', async () => {
+    const onChange = vi.fn();
+    const overrides = { '2026-07-27': { title: 'Retitled', start: '2026-07-27T10:00' } };
+    const mounted = await mount(
+      <RecurrenceEditor
+        value={{ ...weeklyRule([1]), exceptions: ['2026-07-20'], overrides }}
+        start="2026-07-13T09:00"
+        weekStartsOn={1}
+        onChange={onChange}
+      />,
+    );
+
+    const reset = Array.from(mounted.host.querySelectorAll('button')).find(
+      (b) => b.textContent === 'Reset',
+    );
+    expect(reset).toBeDefined();
+    await act(async () => {
+      reset?.click();
+    });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls[0][0].exceptions).toEqual([]);
+    expect(onChange.mock.calls[0][0].overrides).toEqual(overrides);
+    await mounted.unmount();
+  });
 });

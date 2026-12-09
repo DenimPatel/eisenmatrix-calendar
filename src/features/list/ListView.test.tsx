@@ -120,6 +120,23 @@ describe('ListView sortable headers', () => {
   });
 });
 
+describe('ListView heading', () => {
+  it('renders exactly one level-1 heading named Lists', async () => {
+    const mounted = await mountList();
+
+    const headings = Array.from(mounted.host.querySelectorAll('h1'));
+    expect(headings).toHaveLength(1);
+    expect(headings[0].textContent?.trim()).toBe('Lists');
+    expect(Array.from(headings[0].classList)).toEqual(
+      expect.arrayContaining(['text-2xl', 'font-bold', 'text-fg']),
+    );
+    expect(mounted.host.querySelector('[role="table"]')?.getAttribute('aria-label')).toBe('Items');
+    expect(mounted.host.querySelector('input[aria-label="Search items"]')).not.toBeNull();
+
+    await unmount(mounted);
+  });
+});
+
 function gridTokens(el: Element): string[] {
   const tokens = Array.from(el.classList)
     .map((c) => c.match(/^((?:[a-z-]+:)*)grid-cols-\[(.+)\]$/))

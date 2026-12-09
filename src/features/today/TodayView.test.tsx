@@ -313,6 +313,50 @@ describe('TodayView truncated sections', () => {
     await mounted.unmount();
   });
 
+  it('excludes a cancelled bill from bills due soon but keeps an unpaid bill', async () => {
+    const today = todayKey();
+    await db.items.bulkPut([
+      {
+        ...createItem({ kind: 'bill', title: 'Cancelled bill', start: today }),
+        occurrences: { [today]: { status: 'cancelled', completedAt: null } },
+      },
+      createItem({ kind: 'bill', title: 'Unpaid bill', start: today }),
+    ]);
+    const mounted = await mount(<TodayView />);
+
+    await waitForText(mounted.host, 'Unpaid bill');
+    const section = sectionByTitle(mounted.host, 'Bills due soon');
+    expect(section?.querySelector('h2')?.textContent).toBe('Bills due soon1');
+    expect(section?.textContent).toContain('Unpaid bill');
+    expect(section?.textContent).not.toContain('Cancelled bill');
+
+    await mounted.unmount();
+  });
+
+  it('excludes cancelled from agenda count, progress and rows', async () => {
+    const today = todayKey();
+    await db.items.bulkPut([
+      createItem({ kind: 'task', title: 'Done task', start: today, status: 'done' }),
+      createItem({ kind: 'task', title: 'Open task', start: today }),
+      {
+        ...createItem({ kind: 'task', title: 'Cancelled task', start: today }),
+        occurrences: { [today]: { status: 'cancelled', completedAt: null } },
+      },
+    ]);
+    const mounted = await mount(<TodayView />);
+
+    await waitForText(mounted.host, 'Open task');
+    const text = mounted.host.textContent ?? '';
+    expect(text).toContain('1/2 done');
+    expect(agendaHeading(mounted.host)?.textContent).toBe("Today's agenda2");
+    expect(countOccurrences(text, 'Cancelled task')).toBe(0);
+    const bar = mounted.host.querySelector('[role="progressbar"]');
+    expect(bar?.getAttribute('aria-valuenow')).toBe('50');
+    expect(bar?.getAttribute('aria-label')).toBe("Today's agenda progress: 50% complete");
+
+    await mounted.unmount();
+  });
+
   it('renders no more-control when a section is within its cap', async () => {
     await db.items.bulkPut([
       createItem({

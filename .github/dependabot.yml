@@ -7,6 +7,10 @@ updates:
     directory: '/'
     schedule:
       interval: 'weekly'
+    groups:
+      npm-minor-patch:
+        patterns: ['*']
+        update-types: ['minor', 'patch']
     ignore:
       # @vitejs/plugin-react 6.x requires vite ^8.0.0 (peer range); this repo is on
       # vite ^6.2.0, so every 6.x PR fails npm ci with ERESOLVE. Re-enable when the
@@ -24,3 +28,6 @@ updates:
     directory: '/'
     schedule:
       interval: 'weekly'
+    groups:
+      actions:
+        patterns: ['*']
