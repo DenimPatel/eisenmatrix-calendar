@@ -16,6 +16,7 @@ import { Dialog, ConfirmDialog } from '@/components/ui/Dialog';
 import { Field, Select, Toggle } from '@/components/ui/Form';
 import {
   BACKUP_VERSION,
+  assertImportFileSize,
   buildBackup,
   backupToJSON,
   downloadFile,
@@ -190,6 +191,7 @@ export function SettingsView() {
     try {
       const file = await pickFile('application/json,.json');
       if (!file) return;
+      assertImportFileSize(file);
       const parsed = parseBackup(await readTextFile(file));
       const incoming = parsed.items.map(normalizeItem);
       const { toPut, skipped, overwritten, duplicated } = mergeImportedItems(
@@ -212,6 +214,7 @@ export function SettingsView() {
     try {
       const file = await pickFile('.csv,text/csv');
       if (!file) return;
+      assertImportFileSize(file);
       const { items: parsedItems, skippedBlank, invalid } = csvToItems(await readTextFile(file));
       const parsed = parsedItems.map(normalizeItem);
       const { toPut, skipped, overwritten, duplicated } = mergeImportedItems(
