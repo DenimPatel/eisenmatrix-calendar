@@ -17,6 +17,7 @@ import { createItem } from '@/domain/itemFactory';
 import { useUiStore } from '@/store/useUiStore';
 import { DEFAULT_SETTINGS, type AppSettings } from '@/types';
 import { LEGACY_MIGRATION_KEY, LEGACY_MIGRATION_VERSION } from '@/db/migrations/legacyTasks';
+import { buildBackup } from '@/lib/backup';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -570,5 +571,112 @@ describe('SettingsView reset all data', () => {
     } finally {
       process.off('unhandledRejection', onUnhandled);
     }
+  });
+});
+
+describe('SettingsView snapshots', () => {
+  const snapList = (id: string, name: string) => ({
+    id,
+    name,
+    kind: 'project' as const,
+    color: 'accent',
+    icon: 'list',
+    order: 0,
+    archivedAt: null,
+    createdAt: 1,
+    updatedAt: 1,
+  });
+  async function seedCurrent(): Promise<void> {
+    await itemRepo.replaceAll([]);
+    await listRepo.replaceAll([]);
+    for (const row of await backupRepo.all()) await backupRepo.remove(row.id!);
+    await itemRepo.create(createItem({ kind: 'task', title: 'Current' }));
+    await listRepo.create(snapList('current-list', 'Current list'));
+  }
+  async function clickButton(host: HTMLElement, text: string, last = false): Promise<void> {
+    const found = Array.from(host.querySelectorAll('button')).filter(
+      (el) => el.textContent?.trim() === text,
+    );
+    expect(found.length).toBeGreaterThan(0);
+    await act(async () => (last ? found[found.length - 1] : found[0]).click());
+    await drain();
+  }
+
+  it('shows an empty state when there are no snapshots', async () => {
+    await seedCurrent();
+    const mounted = await mountSettings();
+    await drain();
+    expect(mounted.host.textContent).toContain('No local snapshots yet');
+    await unmount(mounted);
+  });
+
+  it('restores a snapshot after saving a pre-restore safety snapshot', async () => {
+    await seedCurrent();
+    const snapItem = createItem({ kind: 'task', title: 'Snapshot item' });
+    const payload = JSON.stringify(
+      buildBackup([snapItem], [snapList('snap-list', 'Snapshot list')]),
+    );
+    await backupRepo.add('manual', payload, 1_000);
+    const mounted = await mountSettings();
+    await drain();
+    expect(mounted.host.textContent).toContain('1 local snapshots');
+    await clickButton(mounted.host, 'Restore');
+    expect(mounted.host.textContent).toContain('Replace all current data with this snapshot from');
+    await clickButton(mounted.host, 'Restore', true);
+    await vi.waitFor(() => expect(messages()).toContain('Snapshot restored'));
+    await drain();
+    expect((await itemRepo.all()).map((i) => i.title)).toEqual(['Snapshot item']);
+    expect((await listRepo.all()).map((l) => l.name)).toEqual(['Snapshot list']);
+    const rows = await backupRepo.all();
+    expect(rows).toHaveLength(2);
+    expect(rows[0].reason).toBe('pre-restore');
+    const safety = JSON.parse(rows[0].payload) as { items: { title: string }[] };
+    expect(safety.items.map((i) => i.title)).toEqual(['Current']);
+    expect(mounted.host.textContent).toContain('2 local snapshots');
+    await unmount(mounted);
+  });
+
+  it('deletes only the chosen snapshot', async () => {
+    await seedCurrent();
+    await backupRepo.add('manual', JSON.stringify(buildBackup([], [])), 1_000);
+    await backupRepo.add('manual', JSON.stringify(buildBackup([], [])), 2_000);
+    const mounted = await mountSettings();
+    await drain();
+    await clickButton(mounted.host, 'Delete');
+    expect(mounted.host.textContent).toContain('Delete the snapshot from');
+    await clickButton(mounted.host, 'Delete', true);
+    await vi.waitFor(() => expect(messages()).toContain('Snapshot deleted'));
+    await drain();
+    const rows = await backupRepo.all();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].createdAt).toBe(1_000);
+    expect(mounted.host.textContent).toContain('1 local snapshots');
+    await unmount(mounted);
+  });
+
+  it('aborts a restore with invalid items and leaves data untouched', async () => {
+    await seedCurrent();
+    await backupRepo.add(
+      'manual',
+      JSON.stringify({
+        app: 'eisenmatrix',
+        version: 2,
+        items: [1, null],
+        lists: [],
+      }),
+      1_000,
+    );
+    const mounted = await mountSettings();
+    await drain();
+    await clickButton(mounted.host, 'Restore');
+    await clickButton(mounted.host, 'Restore', true);
+    await vi.waitFor(() =>
+      expect(messages().some((m) => m.startsWith('Restore failed:'))).toBe(true),
+    );
+    await drain();
+    expect((await itemRepo.all()).map((i) => i.title)).toEqual(['Current']);
+    expect((await listRepo.all()).map((l) => l.name)).toEqual(['Current list']);
+    expect(await backupRepo.all()).toHaveLength(1);
+    await unmount(mounted);
   });
 });

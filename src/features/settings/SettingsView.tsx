@@ -48,6 +48,22 @@ function describeError(error: unknown): string {
   return 'Unknown error';
 }
 
+type Snapshot = Awaited<ReturnType<typeof backupRepo.all>>[number];
+
+function snapshotMeta(row: Snapshot): string {
+  let count = '?';
+  try {
+    const payload = JSON.parse(row.payload) as { items?: unknown; tasks?: unknown };
+    const raw = Array.isArray(payload.items) ? payload.items : payload.tasks;
+    if (Array.isArray(raw)) count = String(raw.length);
+  } catch {
+    count = '?';
+  }
+  const bytes = row.payload.length;
+  const size = bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
+  return `${new Date(row.createdAt).toLocaleString()} · ${count} items · ${size}`;
+}
+
 function importSummary(
   imported: number,
   skipped: number,
@@ -69,13 +85,19 @@ export function SettingsView() {
   const setHelpOpen = useUiStore((s) => s.setHelpOpen);
   const [strategy, setStrategy] = useState<ImportStrategy>('skip');
   const [backupCount, setBackupCount] = useState(0);
+  const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
+  const [restoreTarget, setRestoreTarget] = useState<Snapshot | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Snapshot | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [importReport, setImportReport] = useState<string | null>(null);
   const [permission, setPermission] = useState<string>('default');
   const importDoneRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    void backupRepo.all().then((rows) => setBackupCount(rows.length));
+    void backupRepo.all().then((rows) => {
+      setSnapshots(rows);
+      setBackupCount(rows.length);
+    });
     if (typeof Notification !== 'undefined') setPermission(Notification.permission);
   }, [items.length]);
 
@@ -105,11 +127,46 @@ export function SettingsView() {
     );
   };
 
+  const refreshSnapshots = async () => {
+    const rows = await backupRepo.all();
+    setSnapshots(rows);
+    setBackupCount(rows.length);
+  };
+
   const createSnapshot = async () => {
     await backupRepo.add('manual', JSON.stringify(buildBackup(items, lists)));
-    const rows = await backupRepo.all();
-    setBackupCount(rows.length);
+    await refreshSnapshots();
     pushToast({ message: 'Snapshot saved on this device', tone: 'success' });
+  };
+
+  const restoreSnapshot = async () => {
+    if (!restoreTarget) return;
+    try {
+      const parsed = parseBackup(restoreTarget.payload);
+      if (parsed.invalid > 0) throw new Error(`Snapshot has ${parsed.invalid} invalid item(s)`);
+      await backupRepo.add('pre-restore', JSON.stringify(buildBackup(items, lists)));
+      await itemRepo.replaceAll(parsed.items.map(normalizeItem));
+      await listRepo.replaceAll(parsed.lists);
+    } catch (error) {
+      pushToast({ message: `Restore failed: ${describeError(error)}`, tone: 'error' });
+      return;
+    }
+    setRestoreTarget(null);
+    await refreshSnapshots();
+    pushToast({ message: 'Snapshot restored', tone: 'success' });
+  };
+
+  const deleteSnapshot = async () => {
+    if (!deleteTarget?.id) return;
+    try {
+      await backupRepo.remove(deleteTarget.id);
+    } catch (error) {
+      pushToast({ message: `Delete failed: ${describeError(error)}`, tone: 'error' });
+      return;
+    }
+    setDeleteTarget(null);
+    await refreshSnapshots();
+    pushToast({ message: 'Snapshot deleted', tone: 'success' });
   };
 
   const importJSON = async () => {
@@ -317,6 +374,31 @@ export function SettingsView() {
           </Button>
         </div>
 
+        {snapshots.length === 0 ? (
+          <p className="text-xs text-muted">
+            No local snapshots yet. Save one to restore it later.
+          </p>
+        ) : (
+          <ul className="space-y-2">
+            {snapshots.map((row) => (
+              <li
+                key={row.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-elevated px-3 py-2"
+              >
+                <span className="text-xs text-muted">{snapshotMeta(row)}</span>
+                <span className="flex gap-2">
+                  <Button variant="outline" size="sm" onClick={() => setRestoreTarget(row)}>
+                    Restore
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => setDeleteTarget(row)}>
+                    <Trash2 size={14} /> Delete
+                  </Button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+
         <div className="flex flex-wrap items-end gap-2 border-t border-border pt-3">
           <Field label="On import conflict" className="w-48">
             <Select
@@ -382,6 +464,34 @@ export function SettingsView() {
       >
         <p className="text-sm text-muted">{importReport}</p>
       </Dialog>
+
+      <ConfirmDialog
+        open={!!restoreTarget}
+        title="Restore snapshot?"
+        message={
+          restoreTarget
+            ? `Replace all current data with this snapshot from ${new Date(restoreTarget.createdAt).toLocaleString()}? A safety snapshot of current data will be saved first.`
+            : ''
+        }
+        confirmLabel="Restore"
+        danger
+        onConfirm={() => void restoreSnapshot()}
+        onCancel={() => setRestoreTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={!!deleteTarget}
+        title="Delete snapshot?"
+        message={
+          deleteTarget
+            ? `Delete the snapshot from ${new Date(deleteTarget.createdAt).toLocaleString()}? This cannot be undone.`
+            : ''
+        }
+        confirmLabel="Delete"
+        danger
+        onConfirm={() => void deleteSnapshot()}
+        onCancel={() => setDeleteTarget(null)}
+      />
 
       <ConfirmDialog
         open={confirmReset}
