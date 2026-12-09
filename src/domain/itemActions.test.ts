@@ -4,6 +4,7 @@ import { itemRepo, reminderLogRepo, type ItemPatch } from '@/db/repository';
 import { useUiStore } from '@/store/useUiStore';
 import { createItem, normalizeItem } from './itemFactory';
 import {
+  adjustNumericGoalCurrent,
   archiveItems,
   completeItems,
   createItemsPersisted,
@@ -14,6 +15,7 @@ import {
   pruneItemReminders,
   restoreItems,
   saveItem,
+  setNumericGoalCurrent,
   setStatus,
   skipOccurrence,
   todayOccKey,
@@ -591,6 +593,45 @@ describe('skipOccurrence', () => {
     expect((await itemRepo.get('s'))!.recurrence!.exceptions).toHaveLength(1);
     expect(await useUiStore.getState().undo()).toBe(true);
     expect((await itemRepo.get('s'))!.recurrence!.exceptions).toEqual([]);
+  });
+});
+
+describe('numeric goal quick-log (#172)', () => {
+  async function numericGoal(current: number) {
+    const item = createItem({ kind: 'goal', title: 'Save money' });
+    if (item.kind !== 'goal') throw new Error('expected a goal');
+    item.data = { metric: { type: 'numeric', current, target: 1000, unit: '$' }, horizon: 'month' };
+    await itemRepo.create(item);
+    return item;
+  }
+
+  it('adjusts/sets/clamps atomically without history, ignores non-numeric goals', async () => {
+    const goal = await numericGoal(3);
+    await Promise.all([
+      adjustNumericGoalCurrent(goal.id, 1),
+      adjustNumericGoalCurrent(goal.id, 1),
+      adjustNumericGoalCurrent(goal.id, -1),
+    ]);
+    let stored = (await itemRepo.get(goal.id))!;
+    if (stored.kind !== 'goal') throw new Error('expected a goal');
+    expect(stored.data.metric).toEqual({ type: 'numeric', current: 4, target: 1000, unit: '$' });
+    expect(stored.history).toEqual([]);
+    expect(useUiStore.getState().toasts).toEqual([]);
+    await setNumericGoalCurrent(goal.id, -5);
+    stored = (await itemRepo.get(goal.id))!;
+    if (stored.kind !== 'goal') throw new Error('expected a goal');
+    expect(stored.data.metric).toEqual({ type: 'numeric', current: 0, target: 1000, unit: '$' });
+    expect(stored.history).toEqual([]);
+    await adjustNumericGoalCurrent(goal.id, -1);
+    expect(await itemRepo.get(goal.id)).toEqual(stored);
+    const binary = createItem({ kind: 'goal', title: 'Binary' });
+    if (binary.kind !== 'goal') throw new Error('expected a goal');
+    binary.data = { metric: { type: 'binary', current: 0 }, horizon: 'week' };
+    await itemRepo.create(binary);
+    const binaryBefore = await itemRepo.get(binary.id);
+    await adjustNumericGoalCurrent(binary.id, 1);
+    await setNumericGoalCurrent(binary.id, 5);
+    expect(await itemRepo.get(binary.id)).toEqual(binaryBefore);
   });
 });
 
