@@ -230,6 +230,84 @@ describe('backup', () => {
     });
   });
 
+  describe('list validation on import', () => {
+    const payloadWithLists = (lists: unknown) =>
+      JSON.stringify({ app: 'eisenmatrix', version: 2, items: [], lists });
+
+    it('rejects the original reproduction payload instead of returning it verbatim', () => {
+      const parsed = parseBackup(
+        payloadWithLists([{ id: 'l1', name: 12345, color: {}, nested: { deep: [1, 2, 3] } }]),
+      );
+
+      expect(parsed.lists).toEqual([]);
+      expect(parsed.invalidLists).toBe(1);
+      expect(parsed.invalid).toBe(0);
+    });
+
+    it('imports valid neighbouring lists and counts rejects separately from items', () => {
+      const parsed = parseBackup(
+        payloadWithLists([
+          1,
+          null,
+          { id: 'bad', name: '   ' },
+          { id: 'good', name: 'Good', kind: 'shopping', color: '#112233', order: 3 },
+        ]),
+      );
+
+      expect(parsed.invalidLists).toBe(3);
+      expect(parsed.invalid).toBe(0);
+      expect(parsed.lists).toHaveLength(1);
+      expect(parsed.lists[0]).toMatchObject({
+        id: 'good',
+        name: 'Good',
+        kind: 'shopping',
+        color: '#112233',
+        order: 3,
+      });
+    });
+
+    it('applies creation defaults and drops unknown keys on an imported list', () => {
+      const before = Date.now();
+      const parsed = parseBackup(
+        payloadWithLists([
+          {
+            id: 'l1',
+            name: '  Groceries  ',
+            kind: 'bogus',
+            color: {},
+            icon: 42,
+            order: 'first',
+            archivedAt: 'never',
+            createdAt: 'then',
+            updatedAt: {},
+            nested: { deep: [1, 2, 3] },
+            bogus: true,
+          },
+        ]),
+      );
+      const after = Date.now();
+
+      expect(parsed.invalidLists).toBe(0);
+      expect(parsed.lists).toHaveLength(1);
+      const [list] = parsed.lists;
+      expect(list).toMatchObject({
+        id: 'l1',
+        name: 'Groceries',
+        kind: 'project',
+        color: 'accent',
+        icon: 'list',
+        order: 0,
+        archivedAt: null,
+      });
+      expect(list.createdAt).toBeGreaterThanOrEqual(before);
+      expect(list.createdAt).toBeLessThanOrEqual(after);
+      expect(list.updatedAt).toBeGreaterThanOrEqual(before);
+      expect(list.updatedAt).toBeLessThanOrEqual(after);
+      expect('nested' in list).toBe(false);
+      expect('bogus' in list).toBe(false);
+    });
+  });
+
   it('counts an item whose recurrence has an unknown frequency as invalid', () => {
     const parsed = parseBackup(
       JSON.stringify({

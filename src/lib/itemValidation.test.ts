@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { coerceItemShape, isKind, itemFieldErrors, validateItem } from './itemValidation';
+import {
+  coerceItemShape,
+  isKind,
+  itemFieldErrors,
+  validateItem,
+  validateList,
+} from './itemValidation';
 import type { Item, RecurrenceRule } from '@/types';
 
 function shapeRule(input: unknown): RecurrenceRule | null {
@@ -85,6 +91,87 @@ describe('itemFieldErrors', () => {
       itemFieldErrors({ title: 'T', start: '2026-07-20T09:00', end: '2026-07-20T09:00' }),
     ).toEqual({});
     expect(itemFieldErrors({ title: 'T', start: '2026-07-20', end: null })).toEqual({});
+  });
+});
+
+describe('validateList', () => {
+  const valid = {
+    id: 'l1',
+    name: 'Groceries',
+    kind: 'shopping',
+    color: '#112233',
+    icon: 'cart',
+    order: 4,
+    archivedAt: 123,
+    createdAt: 10,
+    updatedAt: 20,
+  };
+
+  it.each([
+    ['a non-object row', null],
+    ['a numeric row', 5],
+    ['an array row', [valid]],
+    ['a missing id', { name: 'Ok' }],
+    ['an empty id', { ...valid, id: '' }],
+    ['a blank id', { ...valid, id: '   ' }],
+    ['a non-string id', { ...valid, id: 123 }],
+    ['a missing name', { id: 'l1' }],
+    ['a non-string name', { ...valid, name: 12345 }],
+    ['a name that is empty after trim', { ...valid, name: '   ' }],
+    ['a name over 120 chars', { ...valid, name: 'x'.repeat(121) }],
+  ])('rejects %s', (_label, row) => {
+    expect(validateList(row).ok).toBe(false);
+  });
+
+  it('accepts a 120-char name, stores the trimmed name, and drops unknown keys', () => {
+    const name = 'x'.repeat(120);
+    const shape = shapeOf({ ...valid, name: `  ${name}  `, bogus: true, nested: { deep: [1] } });
+    expect(shape.name).toBe(name);
+    expect(Object.keys(shape).sort()).toEqual(Object.keys(valid).sort());
+    expect(shapeOf(valid)).toEqual(valid);
+  });
+
+  const shapeOf = (row: unknown) => {
+    const validated = validateList(row);
+    if (!validated.ok) throw new Error(validated.reason);
+    return validated.shape;
+  };
+
+  it('falls back to project for an invalid kind and keeps valid kinds', () => {
+    for (const kind of ['bogus', undefined, 5])
+      expect(shapeOf({ ...valid, kind }).kind).toBe('project');
+    for (const kind of ['project', 'shopping', 'area'] as const)
+      expect(shapeOf({ ...valid, kind }).kind).toBe(kind);
+  });
+
+  it('falls back to accent for invalid colors and keeps valid colors', () => {
+    for (const color of [{}, 42, 'bogus', '', '#12345', '#gggggg'])
+      expect(shapeOf({ ...valid, color }).color).toBe('accent');
+    for (const color of ['#00FFaa', 'accent', 'q1', 'q2', 'q3', 'q4'])
+      expect(shapeOf({ ...valid, color }).color).toBe(color);
+  });
+
+  it('falls back to list for a non-string icon and keeps a string icon', () => {
+    for (const icon of [42, {}, null, undefined])
+      expect(shapeOf({ ...valid, icon }).icon).toBe('list');
+    expect(shapeOf({ ...valid, icon: 'star' }).icon).toBe('star');
+  });
+
+  it('coerces numeric fields: order, timestamps, and archivedAt', () => {
+    for (const order of ['first', Number.NaN, Number.POSITIVE_INFINITY, null])
+      expect(shapeOf({ ...valid, order }).order).toBe(0);
+    expect(shapeOf({ ...valid, order: -2 }).order).toBe(-2);
+    const before = Date.now();
+    const stamped = shapeOf({ ...valid, createdAt: 'then', updatedAt: Number.NaN });
+    const after = Date.now();
+    for (const ts of [stamped.createdAt, stamped.updatedAt]) {
+      expect(ts).toBeGreaterThanOrEqual(before);
+      expect(ts).toBeLessThanOrEqual(after);
+    }
+    for (const archivedAt of ['never', {}, undefined, Number.NaN])
+      expect(shapeOf({ ...valid, archivedAt }).archivedAt).toBeNull();
+    for (const archivedAt of [456, null])
+      expect(shapeOf({ ...valid, archivedAt }).archivedAt).toBe(archivedAt);
   });
 });
 

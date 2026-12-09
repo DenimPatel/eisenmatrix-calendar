@@ -76,9 +76,11 @@ function importSummary(
   overwritten: number,
   duplicated: number,
   invalid: number,
+  invalidLists = 0,
 ): string {
   const summary = `Imported ${imported} items · skipped ${skipped} · overwritten ${overwritten} · duplicated ${duplicated}`;
-  return invalid > 0 ? `${summary} · invalid ${invalid}` : summary;
+  const withInvalid = invalid > 0 ? `${summary} · invalid ${invalid}` : summary;
+  return invalidLists > 0 ? `${withInvalid} · invalid lists ${invalidLists}` : withInvalid;
 }
 
 export function SettingsView() {
@@ -202,7 +204,14 @@ export function SettingsView() {
       await itemRepo.createMany(toPut);
       if (parsed.lists.length) await listRepo.createMany(parsed.lists);
       setImportReport(
-        importSummary(toPut.length, skipped, overwritten, duplicated, parsed.invalid),
+        importSummary(
+          toPut.length,
+          skipped,
+          overwritten,
+          duplicated,
+          parsed.invalid,
+          parsed.invalidLists,
+        ),
       );
       pushToast({ message: 'Backup imported', tone: 'success' });
     } catch (error) {

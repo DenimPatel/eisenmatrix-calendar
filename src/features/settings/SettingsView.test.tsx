@@ -257,6 +257,34 @@ describe('SettingsView CSV import', () => {
   });
 });
 
+describe('SettingsView JSON import list validation', () => {
+  it('reports skipped lists and persists only validated lists', async () => {
+    picked.file = new File(['backup.json'], 'backup.json', { type: 'application/json' });
+    picked.readText = JSON.stringify({
+      app: 'eisenmatrix',
+      version: 2,
+      items: [],
+      lists: [
+        { id: 'bad', name: 12345, color: {}, nested: { deep: [1, 2, 3] } },
+        { id: 'good', name: 'Good', kind: 'area', color: '#445566', bogus: true },
+      ],
+    });
+    const mounted = await mountSettings();
+    await clickImportJSON(mounted.host);
+
+    await vi.waitFor(() => expect(messages()).toContain('Backup imported'));
+    await vi.waitFor(() => expect(mounted.host.textContent).toContain('Import complete'));
+    await drain();
+
+    expect(mounted.host.textContent).toContain('invalid lists 1');
+    const lists = await listRepo.all();
+    expect(lists.map((list) => list.id)).toEqual(['good']);
+    expect(lists[0]).toMatchObject({ name: 'Good', color: '#445566', kind: 'area' });
+    expect('bogus' in lists[0]).toBe(false);
+    await unmount(mounted);
+  });
+});
+
 describe('SettingsView import size and count guards', () => {
   const oversizedFile = { size: MAX_IMPORT_BYTES + 1024 * 1024, name: 'big.json' } as File;
 

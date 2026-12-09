@@ -1,6 +1,6 @@
 import { formatISODate } from './date';
 import { newId } from './id';
-import { validateItem } from './itemValidation';
+import { validateItem, validateList } from './itemValidation';
 import type { Item, List } from '@/types';
 
 export const BACKUP_VERSION = 2;
@@ -42,6 +42,7 @@ export interface ParsedBackup {
   exportedAt: string | null;
   version: number;
   invalid: number;
+  invalidLists: number;
 }
 
 export function parseBackup(json: string): ParsedBackup {
@@ -79,7 +80,7 @@ export function parseBackup(json: string): ParsedBackup {
       `Backup contains ${rawItems.length} items; the limit is ${MAX_IMPORT_ITEMS} items.`,
     );
   }
-  const lists = Array.isArray(payload.lists) ? payload.lists : [];
+  const rawLists = Array.isArray(payload.lists) ? payload.lists : [];
   const items: Item[] = [];
   let invalid = 0;
   for (const raw of rawItems) {
@@ -90,12 +91,23 @@ export function parseBackup(json: string): ParsedBackup {
     }
     items.push({ ...(raw as Partial<Item>), ...validated.shape } as Item);
   }
+  const lists: List[] = [];
+  let invalidLists = 0;
+  for (const raw of rawLists) {
+    const validated = validateList(raw);
+    if (!validated.ok) {
+      invalidLists++;
+      continue;
+    }
+    lists.push(validated.shape);
+  }
   return {
     items,
-    lists: lists as List[],
+    lists,
     exportedAt: typeof payload.exportedAt === 'string' ? payload.exportedAt : null,
     version,
     invalid,
+    invalidLists,
   };
 }
 
