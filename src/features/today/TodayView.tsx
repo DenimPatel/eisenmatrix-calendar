@@ -96,6 +96,7 @@ export function TodayView() {
   const toggleSection = (key: CollapsibleSection) =>
     setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
   const [showCompleted, setShowCompleted] = useState(false);
+  const [showNotTodayHabits, setShowNotTodayHabits] = useState(false);
 
   const now = new Date();
   const todayStart = startOfDay(now);
@@ -138,6 +139,69 @@ export function TodayView() {
 
   const completedToday = agenda.filter((o) => o.status === 'done').length;
   const todayProgress = agenda.length ? Math.round((completedToday / agenda.length) * 100) : 0;
+
+  const habitRows = habits.map((habit) => ({
+    habit,
+    streak: habitStreak(habit),
+    doneToday:
+      todays.filter((o) => o.item.id === habit.id && o.status === 'done').length >=
+      Math.max(1, habit.data.target.count),
+    scheduledToday: todays.some((o) => o.item.id === habit.id),
+  }));
+  const dueHabits = habitRows.filter((row) => row.scheduledToday);
+  const notTodayHabits = habitRows.filter((row) => !row.scheduledToday);
+  const doneDueToday = dueHabits.filter((row) => row.doneToday).length;
+
+  const renderHabit = ({
+    habit,
+    streak,
+    doneToday,
+    scheduledToday,
+  }: (typeof habitRows)[number]) => {
+    const habitName = habit.title || 'habit';
+    return (
+      <div key={habit.id} className="flex items-center gap-3">
+        <button
+          type="button"
+          disabled={!scheduledToday}
+          title={!scheduledToday ? 'Not scheduled today' : undefined}
+          onClick={() => void toggleHabitOccurrence(habit)}
+          className={cn(
+            'flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:ring-accent',
+            !doneToday && 'hover:bg-elevated',
+            !scheduledToday && 'cursor-not-allowed opacity-50',
+          )}
+          aria-label={
+            !scheduledToday
+              ? `Not scheduled today: ${habitName}`
+              : doneToday
+                ? `Undo ${habitName} for today`
+                : `Complete ${habitName} for today`
+          }
+          aria-pressed={doneToday}
+        >
+          <ProgressRing
+            value={doneToday ? 100 : 0}
+            size={40}
+            strokeWidth={4}
+            tone={doneToday ? 'success' : 'accent'}
+            decorative
+            label={<span className="text-[10px] font-bold">{doneToday ? '✓' : '0'}</span>}
+          />
+        </button>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-medium text-fg">{habit.title}</div>
+          <div className="text-xs text-muted">
+            {streak.current} {streakUnit(habit.recurrence?.freq)} streak · best {streak.best}
+            {!scheduledToday ? ' · Not scheduled today' : ''}
+          </div>
+        </div>
+        <Button variant="ghost" size="sm" onClick={() => openEditor(habit)}>
+          Edit
+        </Button>
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-4">
@@ -318,66 +382,37 @@ export function TodayView() {
             title="Habits"
             count={habits.length}
             action={
-              <Button variant="ghost" size="sm" onClick={() => setQuickAddOpen(true)}>
-                <Plus size={12} /> Add
-              </Button>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-muted">
+                  {doneDueToday}/{dueHabits.length} done today
+                </span>
+                <Button variant="ghost" size="sm" onClick={() => setQuickAddOpen(true)}>
+                  <Plus size={12} /> Add
+                </Button>
+              </div>
             }
           >
             <div className="space-y-3">
-              {habits.map((habit) => {
-                const streak = habitStreak(habit);
-                const doneCount = todays.filter(
-                  (o) => o.item.id === habit.id && o.status === 'done',
-                ).length;
-                const doneToday = doneCount >= Math.max(1, habit.data.target.count);
-                const scheduledToday = todays.some((o) => o.item.id === habit.id);
-                const habitName = habit.title || 'habit';
-                return (
-                  <div key={habit.id} className="flex items-center gap-3">
-                    <button
-                      type="button"
-                      disabled={!scheduledToday}
-                      title={!scheduledToday ? 'Not scheduled today' : undefined}
-                      onClick={() => void toggleHabitOccurrence(habit)}
-                      className={cn(
-                        'flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:ring-accent',
-                        !doneToday && 'hover:bg-elevated',
-                        !scheduledToday && 'cursor-not-allowed opacity-50',
-                      )}
-                      aria-label={
-                        !scheduledToday
-                          ? `Not scheduled today: ${habitName}`
-                          : doneToday
-                            ? `Undo ${habitName} for today`
-                            : `Complete ${habitName} for today`
-                      }
-                      aria-pressed={doneToday}
-                    >
-                      <ProgressRing
-                        value={doneToday ? 100 : 0}
-                        size={40}
-                        strokeWidth={4}
-                        tone={doneToday ? 'success' : 'accent'}
-                        decorative
-                        label={
-                          <span className="text-[10px] font-bold">{doneToday ? '✓' : '0'}</span>
-                        }
-                      />
-                    </button>
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium text-fg">{habit.title}</div>
-                      <div className="text-xs text-muted">
-                        {streak.current} {streakUnit(habit.recurrence?.freq)} streak · best{' '}
-                        {streak.best}
-                        {!scheduledToday ? ' · Not scheduled today' : ''}
-                      </div>
-                    </div>
-                    <Button variant="ghost" size="sm" onClick={() => openEditor(habit)}>
-                      Edit
-                    </Button>
-                  </div>
-                );
-              })}
+              {dueHabits.map(renderHabit)}
+              {notTodayHabits.length > 0 && (
+                <div>
+                  <button
+                    type="button"
+                    aria-expanded={showNotTodayHabits}
+                    onClick={() => setShowNotTodayHabits((v) => !v)}
+                    className="flex items-center gap-1.5 rounded-md px-1 py-1 text-sm font-medium text-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <ChevronDown
+                      size={14}
+                      className={cn('transition-transform', showNotTodayHabits && 'rotate-180')}
+                    />
+                    Not scheduled today ({notTodayHabits.length})
+                  </button>
+                  {showNotTodayHabits && (
+                    <div className="mt-2 space-y-3">{notTodayHabits.map(renderHabit)}</div>
+                  )}
+                </div>
+              )}
               {habits.length === 0 && <p className="text-sm text-muted">No habits yet.</p>}
             </div>
           </Section>
