@@ -111,6 +111,7 @@ export function CalendarView() {
 
   return (
     <div className="space-y-3">
+      <h1 className="text-2xl font-bold text-fg">Calendar</h1>
       <div className="card flex flex-wrap items-center justify-between gap-3 p-3">
         <div className="flex items-center gap-2">
           <div className="flex items-center rounded-lg border border-border">
