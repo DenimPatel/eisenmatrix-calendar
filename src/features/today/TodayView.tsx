@@ -1,5 +1,12 @@
 import { useMemo, useState } from 'react';
-import { addDays, endOfDay, formatDisplayDate, startOfDay, todayKey } from '@/lib/date';
+import {
+  addDays,
+  endOfDay,
+  formatDisplayDate,
+  formatISODate,
+  startOfDay,
+  todayKey,
+} from '@/lib/date';
 import { useItems } from '@/hooks/useData';
 import { useOccurrences } from '@/hooks/useOccurrences';
 import { useUiStore } from '@/store/useUiStore';
@@ -98,6 +105,11 @@ export function TodayView() {
     (occ) => occ.status !== 'done' && occ.status !== 'cancelled' && occ.item.kind !== 'habit',
   );
   const weekAhead = useOccurrences(items, todayStart, addDays(todayEnd, 7));
+  const tomorrowStart = addDays(todayStart, 1);
+  const tomorrowKey = formatISODate(tomorrowStart);
+  const tomorrow = useOccurrences(items, tomorrowStart, addDays(todayEnd, 1)).filter(
+    (occ) => occ.item.kind !== 'habit' && occ.status !== 'cancelled',
+  );
 
   const habits = useMemo(
     () => items.filter((i): i is HabitItem => i.kind === 'habit' && !i.archivedAt),
@@ -230,6 +242,37 @@ export function TodayView() {
                   description="Enjoy the clear runway, or add something with C."
                 />
               )}
+            </div>
+          </Section>
+
+          <Section
+            title="Tomorrow"
+            count={tomorrow.length}
+            action={
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => openEditor(createItem({ kind: 'task', start: tomorrowKey }))}
+              >
+                <Plus size={12} /> Add
+              </Button>
+            }
+          >
+            <div className="space-y-2">
+              {tomorrow.map((occ) => (
+                <button
+                  key={`${occ.item.id}-${occ.occKey}`}
+                  type="button"
+                  onClick={() => openEditor(occ.item, occ.occKey)}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg border border-border px-3 py-2 text-left hover:bg-elevated"
+                >
+                  <span className="truncate text-sm text-fg">{occ.title}</span>
+                  {occ.start?.includes('T') && (
+                    <span className="shrink-0 text-xs text-muted">{occ.start.slice(11, 16)}</span>
+                  )}
+                </button>
+              ))}
+              {tomorrow.length === 0 && <p className="text-sm text-muted">Nothing tomorrow</p>}
             </div>
           </Section>
         </div>

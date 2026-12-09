@@ -445,3 +445,60 @@ describe('TodayView truncated sections', () => {
     await mounted.unmount();
   });
 });
+
+describe('TodayView tomorrow preview', () => {
+  const tomorrow = () => formatISODate(addDays(new Date(), 1));
+
+  function addButton(section: HTMLElement | undefined): HTMLButtonElement | undefined {
+    return Array.from(section?.querySelectorAll('button') ?? []).find(
+      (el) => el.textContent?.trim() === 'Add',
+    );
+  }
+
+  it('lists tomorrow occurrences with times, excluding cancelled and habits', async () => {
+    const key = tomorrow();
+    await db.items.bulkPut([
+      createItem({ kind: 'task', title: 'Tomorrow task', start: `${key}T09:00`, allDay: false }),
+      {
+        ...createItem({ kind: 'task', title: 'Cancelled tomorrow', start: key }),
+        occurrences: { [key]: { status: 'cancelled', completedAt: null } },
+      },
+      createItem({ kind: 'habit', title: 'Tomorrow habit', start: key }),
+    ]);
+    const mounted = await mount(<TodayView />);
+
+    await waitForText(mounted.host, 'Tomorrow task');
+    const section = sectionByTitle(mounted.host, 'Tomorrow');
+    expect(section?.querySelector('h2')?.textContent).toBe('Tomorrow1');
+    expect(section?.textContent).toContain('09:00');
+    expect(section?.textContent).not.toContain('Cancelled tomorrow');
+    expect(section?.textContent).not.toContain('Tomorrow habit');
+
+    await act(async () => {
+      addButton(section)!.click();
+    });
+    const editor = useUiStore.getState().editor;
+    expect(editor.open).toBe(true);
+    expect(editor.item?.kind).toBe('task');
+    expect(editor.item?.start).toBe(key);
+
+    await mounted.unmount();
+  });
+
+  it('shows Nothing tomorrow with the same prefilled Add when empty', async () => {
+    await db.items.bulkPut([createItem({ kind: 'task', title: 'Today only', start: todayKey() })]);
+    const mounted = await mount(<TodayView />);
+
+    await waitForText(mounted.host, 'Nothing tomorrow');
+    const section = sectionByTitle(mounted.host, 'Tomorrow');
+    expect(section?.querySelector('h2')?.textContent).toBe('Tomorrow0');
+    expect(section?.textContent).not.toContain('Today only');
+
+    await act(async () => {
+      addButton(section)!.click();
+    });
+    expect(useUiStore.getState().editor.item?.start).toBe(tomorrow());
+
+    await mounted.unmount();
+  });
+});
