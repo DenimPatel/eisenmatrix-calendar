@@ -11,7 +11,8 @@ import { createItemPersisted, deleteItems, patchItem } from '@/domain/itemAction
 import { listRepo } from '@/db/repository';
 import { newId } from '@/lib/id';
 import { cn } from '@/lib/cn';
-import type { Item } from '@/types';
+import { isKind } from '@/lib/itemValidation';
+import type { Item, ShoppingItem } from '@/types';
 
 export function ShoppingView() {
   const items = useItems();
@@ -28,15 +29,16 @@ export function ShoppingView() {
   const shoppingItems = useMemo(
     () =>
       items
-        .filter((i) => i.kind === 'shopping' && !i.archivedAt)
+        .filter(isKind('shopping'))
+        .filter((i) => !i.archivedAt)
         .filter((i) => activeListId === 'all' || i.listId === activeListId),
     [items, activeListId],
   );
 
   const grouped = useMemo(() => {
-    const map = new Map<string, Item[]>();
+    const map = new Map<string, ShoppingItem[]>();
     for (const item of shoppingItems) {
-      const aisle = (item as Item & { kind: 'shopping' }).data.aisle || 'Uncategorised';
+      const aisle = item.data.aisle || 'Uncategorised';
       const list = map.get(aisle) ?? [];
       list.push(item);
       map.set(aisle, list);
@@ -45,12 +47,10 @@ export function ShoppingView() {
   }, [shoppingItems]);
 
   const estimatedTotal = shoppingItems.reduce((sum, item) => {
-    const data = (item as Item & { kind: 'shopping' }).data;
+    const data = item.data;
     return sum + (data.purchased ? 0 : (data.estPrice ?? 0) * (data.quantity || 1));
   }, 0);
-  const purchasedCount = shoppingItems.filter(
-    (i) => (i as Item & { kind: 'shopping' }).data.purchased,
-  ).length;
+  const purchasedCount = shoppingItems.filter((i) => i.data.purchased).length;
 
   const togglePurchased = async (item: Item) => {
     if (item.kind !== 'shopping') return;
@@ -89,9 +89,7 @@ export function ShoppingView() {
   };
 
   const clearPurchased = async () => {
-    const purchased = shoppingItems.filter(
-      (i) => (i as Item & { kind: 'shopping' }).data.purchased,
-    );
+    const purchased = shoppingItems.filter((i) => i.data.purchased);
     await deleteItems(purchased);
   };
 
@@ -183,7 +181,7 @@ export function ShoppingView() {
               </h2>
               <div className="space-y-1">
                 {aisleItems.map((item) => {
-                  const data = (item as Item & { kind: 'shopping' }).data;
+                  const data = item.data;
                   return (
                     <div key={item.id} className="flex items-center gap-2 rounded-lg px-1 py-1.5">
                       <Checkbox

@@ -24,6 +24,14 @@ export function isItemStatus(value: unknown): value is ItemStatus {
   return typeof value === 'string' && (ITEM_STATUSES as string[]).includes(value);
 }
 
+/**
+ * Type guard for one item kind. Use it to narrow an `Item` (or the result of a `filter`) so
+ * `data` is typed without a cast: `items.filter(isKind('note'))` yields `NoteItem[]`.
+ */
+export function isKind<K extends ItemKind>(kind: K): (i: Item) => i is Extract<Item, { kind: K }> {
+  return (i: Item): i is Extract<Item, { kind: K }> => i.kind === kind;
+}
+
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

@@ -8,7 +8,8 @@ import { createItem } from '@/domain/itemFactory';
 import { createItemPersisted, patchItem } from '@/domain/itemActions';
 import { splitNoteDraft } from '@/domain/quickadd';
 import { cn } from '@/lib/cn';
-import type { Item } from '@/types';
+import { isKind } from '@/lib/itemValidation';
+import type { Item, NoteItem } from '@/types';
 
 export function NotesView() {
   const items = useItems();
@@ -18,12 +19,13 @@ export function NotesView() {
   const notes = useMemo(
     () =>
       items
-        .filter((i) => i.kind === 'note' && !i.archivedAt)
+        .filter(isKind('note'))
+        .filter((i) => !i.archivedAt)
         .sort((a, b) => b.updatedAt - a.updatedAt),
     [items],
   );
-  const pinned = notes.filter((n) => (n as Item & { kind: 'note' }).data.pinned);
-  const rest = notes.filter((n) => !(n as Item & { kind: 'note' }).data.pinned);
+  const pinned = notes.filter((n) => n.data.pinned);
+  const rest = notes.filter((n) => !n.data.pinned);
 
   const addNote = async () => {
     const text = draft.trim();
@@ -107,7 +109,7 @@ function NoteGrid({
   onOpen,
   onPin,
 }: {
-  notes: Item[];
+  notes: NoteItem[];
   onOpen: (item: Item) => void;
   onPin: (item: Item) => void;
 }) {
@@ -127,10 +129,10 @@ function NoteGrid({
               type="button"
               onClick={() => onPin(note)}
               aria-label="Toggle pin"
-              aria-pressed={(note as Item & { kind: 'note' }).data.pinned}
+              aria-pressed={note.data.pinned}
               className={cn(
                 'flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted hover:text-accent',
-                (note as Item & { kind: 'note' }).data.pinned && 'text-accent',
+                note.data.pinned && 'text-accent',
               )}
             >
               <Pin size={14} />
