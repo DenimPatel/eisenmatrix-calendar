@@ -147,6 +147,14 @@ Pushing to `main` builds and publishes to GitHub Pages. The base path, PWA manif
 
 ---
 
+## Security and changelog
+
+- [SECURITY.md](./SECURITY.md) — supported versions, private vulnerability
+  reporting, and scope.
+- [CHANGELOG.md](./CHANGELOG.md) — release history.
+
+---
+
 ## License
 
 [MIT](./LICENSE)
