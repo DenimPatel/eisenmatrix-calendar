@@ -311,3 +311,20 @@ export const backupRepo = {
     await getDb().backups.bulkDelete(stale.map((b) => b.id!).filter(Boolean));
   },
 };
+
+export const resetRepo = {
+  /** Clears user data in one transaction, so a failed clear rolls back every table. */
+  async clearUserData(): Promise<void> {
+    const db = getDb();
+    await db.transaction(
+      'rw',
+      [db.items, db.lists, db.reminderLog, db.reminderFailures],
+      async () => {
+        await db.items.clear();
+        await db.lists.clear();
+        await db.reminderLog.clear();
+        await db.reminderFailures.clear();
+      },
+    );
+  },
+};

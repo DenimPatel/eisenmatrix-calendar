@@ -1,5 +1,14 @@
 import { useMemo, useState } from 'react';
-import { Archive, ArrowUpDown, CheckCircle2, ListTodo, Plus, Search, Trash2 } from 'lucide-react';
+import {
+  Archive,
+  ArchiveRestore,
+  ArrowUpDown,
+  CheckCircle2,
+  ListTodo,
+  Plus,
+  Search,
+  Trash2,
+} from 'lucide-react';
 import { useItems, useLists } from '@/hooks/useData';
 import { useUiStore } from '@/store/useUiStore';
 import { Droppable } from '@/features/shell/Droppable';
@@ -8,7 +17,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Checkbox, Select } from '@/components/ui/Form';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { createItem } from '@/domain/itemFactory';
-import { archiveItem, deleteItems, patchItem, setStatus } from '@/domain/itemActions';
+import { archiveItem, deleteItems, patchItem, restoreItem, setStatus } from '@/domain/itemActions';
 import { listRepo } from '@/db/repository';
 import { newId } from '@/lib/id';
 import { quadrantOf, priorityScore } from '@/domain/eisenhower';
@@ -28,7 +37,7 @@ const TABLE_GRID =
   'md:grid-cols-[2rem_minmax(0,1fr)_5.5rem_6.5rem_6rem] xl:grid-cols-[2rem_minmax(0,1fr)_5.5rem_5.5rem_6.5rem_6rem]';
 
 export function ListView() {
-  const items = useItems();
+  const items = useItems(true);
   const lists = useLists();
   const openEditor = useUiStore((s) => s.openEditor);
   const filters = useUiStore((s) => s.filters);
@@ -97,6 +106,11 @@ export function ListView() {
 
   const bulkArchive = async () => {
     for (const item of selectedItems) await archiveItem(item);
+    setSelection(new Set());
+  };
+
+  const bulkRestore = async () => {
+    for (const item of selectedItems) await restoreItem(item);
     setSelection(new Set());
   };
 
@@ -259,9 +273,15 @@ export function ListView() {
             <Button variant="ghost" size="sm" onClick={() => void bulkComplete()}>
               <CheckCircle2 size={14} /> Complete
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => void bulkArchive()}>
-              <Archive size={14} /> Archive
-            </Button>
+            {showArchived ? (
+              <Button variant="ghost" size="sm" onClick={() => void bulkRestore()}>
+                <ArchiveRestore size={14} /> Restore
+              </Button>
+            ) : (
+              <Button variant="ghost" size="sm" onClick={() => void bulkArchive()}>
+                <Archive size={14} /> Archive
+              </Button>
+            )}
             <Button variant="ghost" size="sm" onClick={() => void bulkDelete()}>
               <Trash2 size={14} /> Delete
             </Button>

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { HabitsView } from './HabitsView';
@@ -119,6 +119,48 @@ async function waitForMarkToday(host: HTMLElement, label: string): Promise<HTMLB
 }
 
 describe('HabitsView mark today', () => {
+  it('disables the toggle with an explanatory label on a non-scheduled day', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      // Tuesday 2026-07-21 for a habit scheduled only on Mondays (from Mon 2026-07-20).
+      vi.setSystemTime(new Date('2026-07-21T12:00:00'));
+      const title = `Stretch ${++habitSeq}`;
+      const base = createItem({ kind: 'habit', title, start: '2026-07-20' });
+      await itemRepo.create({
+        ...base,
+        recurrence: { ...base.recurrence!, freq: 'weekly', byWeekday: [1] },
+      });
+      await settingsRepo.set('app', { ...DEFAULT_SETTINGS, weekStartsOn: 1 });
+      await act(async () => {
+        root.render(<HabitsView />);
+      });
+      await waitForHeatmap(host, title);
+
+      const button = host.querySelector<HTMLButtonElement>(
+        'button[aria-label^="Not scheduled today"]',
+      );
+      expect(button).not.toBeNull();
+      expect(button!.disabled).toBe(true);
+      expect(host.textContent).toContain('Not scheduled today');
+
+      await act(async () => {
+        button!.click();
+      });
+
+      const stored = (await db.items.toArray())[0];
+      expect(stored.occurrences).toEqual({});
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      host.remove();
+      vi.useRealTimers();
+    }
+  });
+
   it('exposes aria-pressed and updates after toggling', async () => {
     const mounted = await mountHabits(1);
 

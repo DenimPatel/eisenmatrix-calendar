@@ -152,6 +152,23 @@ async function waitForOccurrences(host: HTMLElement, titles: string[]): Promise<
   throw new Error('calendar did not render the seeded items');
 }
 
+describe('CalendarView heading', () => {
+  it('renders exactly one level-1 heading named Calendar before any h2/h3', async () => {
+    const mounted = await mountCalendar(1);
+
+    const headings = Array.from(mounted.host.querySelectorAll('h1'));
+    expect(headings).toHaveLength(1);
+    expect(headings[0].textContent?.trim()).toBe('Calendar');
+    expect(Array.from(headings[0].classList)).toEqual(
+      expect.arrayContaining(['text-2xl', 'font-bold', 'text-fg']),
+    );
+    const firstHeading = mounted.host.querySelector('h1, h2, h3');
+    expect(firstHeading?.tagName).toBe('H1');
+
+    await unmount(mounted);
+  });
+});
+
 describe('CalendarView target sizes', () => {
   it('gives the day add a 44x44 hit area and the Today control a 24px minimum height', async () => {
     const mounted = await mountCalendar(1);

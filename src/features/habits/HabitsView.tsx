@@ -18,7 +18,7 @@ import {
   todayKey,
 } from '@/lib/date';
 import { cn } from '@/lib/cn';
-import { weekdayFullLabels, weekdayLabels } from '@/lib/labels';
+import { streakUnit, weekdayFullLabels, weekdayLabels } from '@/lib/labels';
 import { DEFAULT_SETTINGS } from '@/types/settings';
 import type { AppSettings, HabitItem, Item } from '@/types';
 
@@ -90,9 +90,14 @@ export function HabitsView() {
             doneByDay.set(occ.occKey, (doneByDay.get(occ.occKey) ?? 0) + 1);
           }
         }
-        return { habit, doneByDay, streak: habitStreak(habit) };
+        return {
+          habit,
+          doneByDay,
+          streak: habitStreak(habit),
+          scheduledToday: occurrences.some((occ) => occ.occKey === today),
+        };
       }),
-    [habits, windowStart, windowEnd],
+    [habits, windowStart, windowEnd, today],
   );
 
   const markToday = async (habit: Item) => {
@@ -133,7 +138,7 @@ export function HabitsView() {
         />
       ) : (
         <div className="space-y-4">
-          {habitData.map(({ habit, doneByDay, streak }) => {
+          {habitData.map(({ habit, doneByDay, streak, scheduledToday }) => {
             const doneToday = (doneByDay.get(today) ?? 0) >= Math.max(1, habit.data.target.count);
             return (
               <div key={habit.id} className="card p-4">
@@ -141,14 +146,23 @@ export function HabitsView() {
                   <div className="flex items-center gap-3">
                     <button
                       type="button"
+                      disabled={!scheduledToday}
+                      title={!scheduledToday ? 'Not scheduled today' : undefined}
                       onClick={() => void markToday(habit)}
                       className={cn(
                         'flex h-10 w-10 items-center justify-center rounded-full border text-sm font-bold transition-colors',
                         doneToday
                           ? 'border-emerald-500 bg-emerald-500 text-white'
                           : 'border-border text-muted hover:border-accent',
+                        !scheduledToday && 'cursor-not-allowed opacity-50',
                       )}
-                      aria-label={doneToday ? 'Undo today' : 'Complete today'}
+                      aria-label={
+                        scheduledToday
+                          ? doneToday
+                            ? 'Undo today'
+                            : 'Complete today'
+                          : `Not scheduled today: ${habit.title || 'habit'}`
+                      }
                       aria-pressed={doneToday}
                     >
                       {doneToday ? '✓' : '○'}
@@ -164,12 +178,14 @@ export function HabitsView() {
                       <div className="text-xs text-muted">
                         {habit.data.target.count}× per {habit.data.target.per}
                         {habit.data.unit ? ` · ${habit.data.unit}` : ''}
+                        {!scheduledToday ? ' · Not scheduled today' : ''}
                       </div>
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
                     <Badge tone="warning">
-                      <Flame size={11} /> {streak.current} day streak
+                      <Flame size={11} /> {streak.current} {streakUnit(habit.recurrence?.freq)}{' '}
+                      streak
                     </Badge>
                     <Badge tone="muted">Best {streak.best}</Badge>
                   </div>

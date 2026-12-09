@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '@/db/schema';
 import { itemRepo, reminderLogRepo, type ItemPatch } from '@/db/repository';
 import { useUiStore } from '@/store/useUiStore';
@@ -13,6 +13,7 @@ import {
   skipOccurrence,
   todayOccKey,
   toggleDone,
+  toggleHabitOccurrence,
   updateOccurrence,
   updateRecurring,
 } from './itemActions';
@@ -586,6 +587,51 @@ describe('toggleDone (habit)', () => {
 
     expect(writes).toBe(1);
     expect((await storedHabit('h')).data.streak.current).toBe(1);
+  });
+});
+
+describe('toggleHabitOccurrence', () => {
+  /** Weekly on Mondays, anchored Mon 2026-07-20; 2026-07-21 is the Tuesday after. */
+  function weeklyMondayHabit(id: string): HabitItem {
+    const item = habit(id, '2026-07-20');
+    item.recurrence = { ...item.recurrence!, freq: 'weekly', byWeekday: [1] };
+    return item;
+  }
+
+  it('writes nothing when the habit has no occurrence today (off-schedule Tuesday)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-07-21T12:00:00'));
+      await itemRepo.create(weeklyMondayHabit('off'));
+      const before = await storedHabit('off');
+
+      await toggleHabitOccurrence(before);
+
+      const after = await storedHabit('off');
+      expect(after.occurrences).toEqual({});
+      expect(after).toEqual(before);
+      expect(useUiStore.getState().undoStack).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('toggles normally on a scheduled day (Monday) and updates the streak', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-07-20T12:00:00'));
+      await itemRepo.create(weeklyMondayHabit('on'));
+      const before = await storedHabit('on');
+
+      await toggleHabitOccurrence(before);
+
+      const after = await storedHabit('on');
+      expect(after.occurrences['2026-07-20']).toMatchObject({ status: 'done' });
+      expect(after.data.streak.current).toBe(1);
+      expect(habitStreak(after).current).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

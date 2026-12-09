@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Dexie, { type Table } from 'dexie';
 import { db, EisenMatrixDB, type ReminderLogEntry } from './schema';
 import {
@@ -7,6 +7,7 @@ import {
   listRepo,
   reminderFailureRepo,
   reminderLogRepo,
+  resetRepo,
   settingsRepo,
 } from './repository';
 import { createItem, defaultDataFor, normalizeItem } from '@/domain/itemFactory';
@@ -400,5 +401,80 @@ describe('backupRepo', () => {
     await backupRepo.prune(5);
 
     expect(await backupRepo.all()).toHaveLength(2);
+  });
+});
+
+describe('resetRepo.clearUserData', () => {
+  async function seedUserData(): Promise<void> {
+    await itemRepo.create(task('reset-item', 'Reset me'));
+    await listRepo.create({
+      id: 'reset-list',
+      name: 'Reset list',
+      kind: 'project',
+      color: 'accent',
+      icon: 'list',
+      order: 0,
+      archivedAt: null,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    await reminderLogRepo.record('reset-item', '2024-01-01');
+    await reminderFailureRepo.record({
+      itemId: 'reset-item',
+      dedupeKey: '2024-01-01::r1',
+      occKey: '2024-01-01',
+      title: 'Reset me',
+    });
+    await settingsRepo.set('app', { theme: 'dark' });
+    await backupRepo.add('manual', '{}', 1_000);
+  }
+
+  async function counts(): Promise<Record<string, number>> {
+    return {
+      items: await db.items.count(),
+      lists: await db.lists.count(),
+      reminderLog: await db.reminderLog.count(),
+      reminderFailures: await db.reminderFailures.count(),
+      settings: await db.settings.count(),
+      backups: await db.backups.count(),
+    };
+  }
+
+  it('clears user tables and keeps settings and backups', async () => {
+    await seedUserData();
+
+    await resetRepo.clearUserData();
+
+    expect(await counts()).toEqual({
+      items: 0,
+      lists: 0,
+      reminderLog: 0,
+      reminderFailures: 0,
+      settings: 1,
+      backups: 1,
+    });
+    expect(await settingsRepo.get('app', {})).toEqual({ theme: 'dark' });
+  });
+
+  it('rolls back every table when one clear fails, keeping settings and backups', async () => {
+    await seedUserData();
+    const clearSpy = vi
+      .spyOn(db.reminderFailures, 'clear')
+      .mockRejectedValue(new Error('injected clear failure'));
+
+    try {
+      await expect(resetRepo.clearUserData()).rejects.toThrow('injected clear failure');
+    } finally {
+      clearSpy.mockRestore();
+    }
+
+    expect(await counts()).toEqual({
+      items: 1,
+      lists: 1,
+      reminderLog: 1,
+      reminderFailures: 1,
+      settings: 1,
+      backups: 1,
+    });
   });
 });

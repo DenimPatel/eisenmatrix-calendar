@@ -13,6 +13,7 @@ import { toggleHabitOccurrence } from '@/domain/itemActions';
 import { goalProgress, habitStreak } from '@/domain/stats';
 import { selectNextUp } from '@/domain/nextUp';
 import { parseLocalDate } from '@/lib/date';
+import { streakUnit } from '@/lib/labels';
 import { cn } from '@/lib/cn';
 import { CheckCircle2, Plus, Sparkles, TriangleAlert } from 'lucide-react';
 import type { BillItem, HabitItem, Item, Occurrence } from '@/types';
@@ -250,20 +251,26 @@ export function TodayView() {
                   (o) => o.item.id === habit.id && o.status === 'done',
                 ).length;
                 const doneToday = doneCount >= Math.max(1, habit.data.target.count);
+                const scheduledToday = todays.some((o) => o.item.id === habit.id);
                 const habitName = habit.title || 'habit';
                 return (
                   <div key={habit.id} className="flex items-center gap-3">
                     <button
                       type="button"
+                      disabled={!scheduledToday}
+                      title={!scheduledToday ? 'Not scheduled today' : undefined}
                       onClick={() => void toggleHabitOccurrence(habit)}
                       className={cn(
                         'flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:ring-accent',
                         !doneToday && 'hover:bg-elevated',
+                        !scheduledToday && 'cursor-not-allowed opacity-50',
                       )}
                       aria-label={
-                        doneToday
-                          ? `Undo ${habitName} for today`
-                          : `Complete ${habitName} for today`
+                        !scheduledToday
+                          ? `Not scheduled today: ${habitName}`
+                          : doneToday
+                            ? `Undo ${habitName} for today`
+                            : `Complete ${habitName} for today`
                       }
                       aria-pressed={doneToday}
                     >
@@ -281,7 +288,9 @@ export function TodayView() {
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-sm font-medium text-fg">{habit.title}</div>
                       <div className="text-xs text-muted">
-                        {streak.current} day streak · best {streak.best}
+                        {streak.current} {streakUnit(habit.recurrence?.freq)} streak · best{' '}
+                        {streak.best}
+                        {!scheduledToday ? ' · Not scheduled today' : ''}
                       </div>
                     </div>
                     <Button variant="ghost" size="sm" onClick={() => openEditor(habit)}>

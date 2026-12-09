@@ -291,3 +291,140 @@ describe('ListView bulk delete undo', () => {
     await unmount(mounted);
   });
 });
+
+describe('ListView restore archived items', () => {
+  async function setArchivedFilter(host: HTMLElement): Promise<void> {
+    const label = Array.from(host.querySelectorAll('label')).find(
+      (el) => el.textContent?.trim() === 'Archived',
+    );
+    const box = label?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(box).not.toBeNull();
+    await act(async () => {
+      box!.click();
+    });
+  }
+
+  async function selectRow(host: HTMLElement, title: string): Promise<void> {
+    const box = host.querySelector<HTMLInputElement>(`input[aria-label="Select ${title}"]`);
+    expect(box).not.toBeNull();
+    await act(async () => {
+      box!.click();
+    });
+  }
+
+  async function seedArchived(title: string): Promise<void> {
+    const item = createItem({ kind: 'task', title, status: 'doing', listId: 'list-1' });
+    await itemRepo.create({ ...item, archivedAt: Date.now() });
+  }
+
+  it('restores a single archived item back to the main list, preserving list and status', async () => {
+    await seedArchived('Old task');
+
+    const mounted = await mountList();
+    await setArchivedFilter(mounted.host);
+    await waitForRow(mounted.host, 'Old task');
+    await selectRow(mounted.host, 'Old task');
+
+    const restoreButton = buttonByText(mounted.host, 'Restore');
+    expect(restoreButton).toBeDefined();
+    await act(async () => {
+      restoreButton!.click();
+    });
+
+    await waitFor(
+      () => !bodyRows(mounted.host).some((row) => row.textContent?.includes('Old task')),
+      'restored row did not leave the archived list',
+    );
+    const stored = (await itemRepo.all()).find((i) => i.title === 'Old task');
+    expect(stored).toBeDefined();
+    expect(stored!.archivedAt).toBeNull();
+    expect(stored!.listId).toBe('list-1');
+    expect(stored!.status).toBe('doing');
+
+    await setArchivedFilter(mounted.host);
+    await waitForRow(mounted.host, 'Old task');
+
+    await unmount(mounted);
+  });
+
+  it('offers Restore instead of Archive in archived mode and restores a multi-selection', async () => {
+    await seedArchived('Archived one');
+    await seedArchived('Archived two');
+    await itemRepo.create(createItem({ kind: 'task', title: 'Active task' }));
+
+    const mounted = await mountList();
+    await setArchivedFilter(mounted.host);
+    await waitForRow(mounted.host, 'Archived one');
+    await waitForRow(mounted.host, 'Archived two');
+    await selectRow(mounted.host, 'Archived one');
+    await selectRow(mounted.host, 'Archived two');
+
+    expect(buttonByText(mounted.host, 'Restore')).toBeDefined();
+    expect(buttonByText(mounted.host, 'Archive')).toBeUndefined();
+    expect(buttonByText(mounted.host, 'Delete')).toBeDefined();
+
+    await act(async () => {
+      buttonByText(mounted.host, 'Restore')!.click();
+    });
+
+    await waitFor(
+      () => !mounted.host.textContent?.includes('2 selected'),
+      'selection was not cleared after bulk restore',
+    );
+    const stored = await itemRepo.all();
+    expect(stored.find((i) => i.title === 'Archived one')?.archivedAt).toBeNull();
+    expect(stored.find((i) => i.title === 'Archived two')?.archivedAt).toBeNull();
+    expect(stored.find((i) => i.title === 'Active task')?.archivedAt).toBeNull();
+
+    await unmount(mounted);
+  });
+
+  it('still restores an item when the original archive is undone', async () => {
+    await itemRepo.create(createItem({ kind: 'task', title: 'Undo archive me' }));
+
+    const mounted = await mountList();
+    await waitForRow(mounted.host, 'Undo archive me');
+    await selectRow(mounted.host, 'Undo archive me');
+    await act(async () => {
+      buttonByText(mounted.host, 'Archive')!.click();
+    });
+
+    await waitFor(
+      () => !bodyRows(mounted.host).some((row) => row.textContent?.includes('Undo archive me')),
+      'archived row did not disappear',
+    );
+    expect((await itemRepo.all())[0].archivedAt).not.toBeNull();
+
+    await act(async () => {
+      await useUiStore.getState().undo();
+    });
+
+    await waitForRow(mounted.host, 'Undo archive me');
+    expect((await itemRepo.all())[0].archivedAt).toBeNull();
+
+    await unmount(mounted);
+  });
+
+  it('still offers Delete for archived items', async () => {
+    await seedArchived('Delete me later');
+
+    const mounted = await mountList();
+    await setArchivedFilter(mounted.host);
+    await waitForRow(mounted.host, 'Delete me later');
+    await selectRow(mounted.host, 'Delete me later');
+
+    const deleteButton = buttonByText(mounted.host, 'Delete');
+    expect(deleteButton).toBeDefined();
+    await act(async () => {
+      deleteButton!.click();
+    });
+
+    await waitFor(
+      () => !bodyRows(mounted.host).some((row) => row.textContent?.includes('Delete me later')),
+      'deleted archived row did not disappear',
+    );
+    expect(await itemRepo.all()).toHaveLength(0);
+
+    await unmount(mounted);
+  });
+});

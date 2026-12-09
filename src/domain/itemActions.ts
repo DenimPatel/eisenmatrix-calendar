@@ -1,6 +1,6 @@
 import { itemRepo, type ItemPatch } from '@/db/repository';
 import { newId } from '@/lib/id';
-import { formatISODate, parseLocalDate, startOfDay, endOfDay, todayKey } from '@/lib/date';
+import { formatISODate, parseLocalDate, startOfDay, endOfDay } from '@/lib/date';
 import { useUiStore } from '@/store/useUiStore';
 import {
   expandOccurrences,
@@ -297,12 +297,17 @@ export async function toggleDone(item: Item, occKey?: string | null): Promise<vo
 
 /**
  * Toggle a habit's occurrence for today. Shared by the Habits and Today views so the
- * entry points cannot drift: today's first expanded occurrence, falling back to the
- * local today key when the habit is not scheduled today.
+ * entry points cannot drift: today's first expanded occurrence. When the habit is not
+ * scheduled today there is no occurrence to toggle, so this writes nothing rather than
+ * recording invisible state under today's key that expansion can never read back.
+ * The persisted row is authoritative, so a stale caller snapshot cannot toggle a day
+ * the stored series does not expand.
  */
 export async function toggleHabitOccurrence(habit: Item): Promise<void> {
-  const occ = expandOccurrences(habit, startOfDay(new Date()), endOfDay(new Date()))[0];
-  await toggleDone(habit, occ?.occKey ?? todayKey());
+  const stored = (await itemRepo.get(habit.id)) ?? habit;
+  const occ = expandOccurrences(stored, startOfDay(new Date()), endOfDay(new Date()))[0];
+  if (!occ) return;
+  await toggleDone(stored, occ.occKey);
 }
 
 export async function setPriority(
