@@ -20,7 +20,7 @@ import {
 import { expandOccurrences, resolveOccurrenceStatus } from './recurrence';
 import { upcomingReminders } from './reminders';
 import { habitStreak } from './stats';
-import { formatISODate, parseLocalDate } from '@/lib/date';
+import { dateKeyOf, formatISODate, parseLocalDate } from '@/lib/date';
 import { addDays } from 'date-fns';
 import type { HabitItem, Item, Occurrence, RecurrenceRule, Reminder, TaskItem } from '@/types';
 
@@ -108,7 +108,13 @@ function displayed(occ: Occurrence) {
 
 function occurrenceAt(item: Item, occKey: string): Occurrence {
   const date = new Date(`${occKey}T00:00:00`);
-  return expandOccurrences(item, date, date)[0];
+  // A moved occurrence is in window on its effective day, so cover both days and
+  // look it up by its (candidate) occKey.
+  const overrideStart = item.recurrence?.overrides?.[occKey]?.start;
+  const overrideDay = overrideStart ? parseLocalDate(dateKeyOf(overrideStart)) : null;
+  const from = overrideDay && overrideDay < date ? overrideDay : date;
+  const to = overrideDay && overrideDay > date ? overrideDay : date;
+  return expandOccurrences(item, from, to).find((occ) => occ.occKey === occKey) as Occurrence;
 }
 
 beforeEach(async () => {

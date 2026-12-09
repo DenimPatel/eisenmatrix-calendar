@@ -277,6 +277,22 @@ export function expandOccurrences(item: Item, from: Date, to: Date): Occurrence[
   const results: Occurrence[] = [];
   let generated = 0;
 
+  // An override start decides window membership, so a candidate day after `to` can
+  // still land inside the window when moved earlier. Scan reaches the latest such
+  // candidate; past it candidate days only grow and none can re-enter the window.
+  let scanBound = toDay;
+  for (const [key, override] of Object.entries(rule.overrides ?? {})) {
+    if (!override?.start) continue;
+    const effKey = dateKeyOf(override.start);
+    const eff = effKey ? parseLocalDate(effKey) : null;
+    const cand = parseLocalDate(key);
+    if (!eff || !cand) continue;
+    const effDay = startOfDay(eff);
+    if (effDay < fromDay || effDay > toDay) continue;
+    const candDay = startOfDay(cand);
+    if (candDay > scanBound) scanBound = candDay;
+  }
+
   for (const candidate of candidateDates(rule, seriesStart)) {
     const day = startOfDay(candidate);
     if (untilDay && day > untilDay) break;
@@ -284,10 +300,14 @@ export function expandOccurrences(item: Item, from: Date, to: Date): Occurrence[
     // would read it as unbounded and expand it forever.
     if (rule.count !== undefined && generated >= rule.count) break;
     generated++;
-    if (day > toDay) break;
-    if (day < fromDay) continue;
+    if (day > scanBound) break;
     const occKey = toOccKey(candidate);
     if ((rule.exceptions ?? []).includes(occKey)) continue;
+    const overrideStart = rule.overrides?.[occKey]?.start;
+    const effKey = overrideStart ? dateKeyOf(overrideStart) : null;
+    const effParsed = effKey ? parseLocalDate(effKey) : null;
+    const effDay = effParsed ? startOfDay(effParsed) : day;
+    if (effDay < fromDay || effDay > toDay) continue;
     results.push(buildOccurrence(item, candidate));
   }
 

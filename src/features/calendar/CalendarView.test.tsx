@@ -276,6 +276,45 @@ describe('CalendarView overflow affordance', () => {
   });
 });
 
+function dayCell(host: HTMLElement, key: string): HTMLElement {
+  const add = host.querySelector<HTMLElement>(`[aria-label="Add item on ${key}"]`);
+  expect(add, `day cell "${key}"`).not.toBeNull();
+  return add!.parentElement!.parentElement!;
+}
+
+describe('CalendarView moved occurrence bucketing', () => {
+  beforeEach(async () => {
+    await itemRepo.replaceAll([]);
+  });
+
+  it('buckets a moved occurrence on its destination day only', async () => {
+    const now = new Date();
+    const candidateKey = formatISODate(new Date(now.getFullYear(), now.getMonth(), 20));
+    const destKey = formatISODate(new Date(now.getFullYear(), now.getMonth(), 15));
+    const item = createItem({
+      kind: 'task',
+      title: 'Series',
+      start: candidateKey,
+      allDay: true,
+    });
+    item.recurrence = {
+      freq: 'daily',
+      interval: 1,
+      weekStartsOn: 1,
+      exceptions: [],
+      overrides: { [candidateKey]: { start: destKey, title: 'Moved occurrence' } },
+    };
+    await itemRepo.replaceAll([item]);
+
+    const mounted = await mountCalendar(1);
+    await waitForOccurrences(mounted.host, ['Moved occurrence']);
+
+    expect(dayCell(mounted.host, destKey).textContent).toContain('Moved occurrence');
+    expect(dayCell(mounted.host, candidateKey).textContent).not.toContain('Moved occurrence');
+    await unmount(mounted);
+  });
+});
+
 function yearCardItems(host: HTMLElement, label: string): string[] {
   const heading = Array.from(host.querySelectorAll('h3')).find((el) => el.textContent === label);
   expect(heading, `year card "${label}"`).toBeDefined();
