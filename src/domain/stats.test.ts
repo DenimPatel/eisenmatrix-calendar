@@ -221,6 +221,33 @@ describe('goalProgress', () => {
     });
   });
 
+  it('excludes cancelled milestones from a checklist goal', () => {
+    const goal = makeGoal({ type: 'checklist' });
+    const cancelled = makeChild(goal, 'c');
+    cancelled.status = 'cancelled';
+    const children = [makeChild(goal, 'a', 'status'), makeChild(goal, 'b', 'status'), cancelled];
+    expect(goalProgress(goal, children)).toEqual({
+      current: 2,
+      target: 2,
+      percent: 100,
+      label: '2/2',
+    });
+  });
+
+  it('reports 0/1 when every checklist milestone is cancelled', () => {
+    const goal = makeGoal({ type: 'checklist' });
+    const stale = makeChild(goal, 'a', 'completedAt');
+    stale.status = 'cancelled';
+    const plain = makeChild(goal, 'b');
+    plain.status = 'cancelled';
+    expect(goalProgress(goal, [stale, plain])).toEqual({
+      current: 0,
+      target: 1,
+      percent: 0,
+      label: '0/1',
+    });
+  });
+
   it('appends the unit to a checklist label', () => {
     const goal = makeGoal({ type: 'checklist', unit: 'steps' });
     const children = [makeChild(goal, 'a', 'status'), makeChild(goal, 'b')];

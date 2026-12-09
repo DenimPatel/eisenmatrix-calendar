@@ -130,8 +130,9 @@ export function goalProgress(goal: Item, children: Item[] = []): GoalProgress {
   let target = metric.target ?? 1;
 
   if (metric.type === 'checklist') {
-    target = children.length || 1;
-    current = children.filter((c) => c.status === 'done' || c.completedAt).length;
+    const active = children.filter((c) => c.status !== 'cancelled');
+    target = active.length || 1;
+    current = active.filter((c) => c.status === 'done' || c.completedAt).length;
   } else if (metric.type === 'binary') {
     target = 1;
     current = goal.status === 'done' || goal.completedAt ? 1 : (metric.current ?? 0);
