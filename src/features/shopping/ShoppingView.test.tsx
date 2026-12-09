@@ -238,9 +238,20 @@ describe('ShoppingView clear purchased undo', () => {
     const mounted = await mountShopping();
     await waitForText(mounted.host, 'Eggs');
 
+    // `useItems` serves a module-level cache that survives unmount, so the first
+    // render of a fresh mount can still show the previous test's restored rows
+    // (an unpurchased 'Eggs' plus purchased Milk/Bread) until the post-clear
+    // live-query emission lands. The text wait alone passes on that stale
+    // render, so wait for the derived disabled state of the fresh render.
+    await waitFor(
+      () => buttonByText(mounted.host, 'Clear purchased')?.disabled === true,
+      'clear button did not become disabled',
+    );
+
     const clear = buttonByText(mounted.host, 'Clear purchased');
     expect(clear?.disabled).toBe(true);
     expect(useUiStore.getState().toasts).toEqual([]);
+    expect((await itemRepo.all()).map((i) => i.title).sort()).toEqual(['Eggs']);
 
     await unmount(mounted);
   });

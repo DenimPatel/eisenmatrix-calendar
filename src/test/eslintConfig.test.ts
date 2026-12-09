@@ -3,15 +3,17 @@ import { describe, expect, it } from 'vitest';
 
 const RULE = '@typescript-eslint/no-explicit-any';
 
+// One shared instance: constructing ESLint reloads the full config, which is
+// slow enough under full-suite load to exceed Vitest's default test timeout.
+const eslint = new ESLint({ cwd: process.cwd() });
+
 async function lint(source: string) {
-  const eslint = new ESLint({ cwd: process.cwd() });
   const [result] = await eslint.lintText(source, { filePath: 'src/fixture.ts' });
   return result.messages.filter((message) => message.ruleId === RULE);
 }
 
-describe('eslint config', () => {
+describe('eslint config', { timeout: 20_000 }, () => {
   it('enables no-explicit-any for TypeScript sources', async () => {
-    const eslint = new ESLint({ cwd: process.cwd() });
     const config = await eslint.calculateConfigForFile('src/fixture.ts');
     expect(config).toBeDefined();
     expect(config?.rules?.[RULE]?.[0]).toBeGreaterThan(0);
