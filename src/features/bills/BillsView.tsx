@@ -18,7 +18,8 @@ import {
   startOfMonth,
 } from '@/lib/date';
 import { cn } from '@/lib/cn';
-import type { BillItem, Item } from '@/types';
+import { isKind } from '@/lib/itemValidation';
+import type { BillItem, Item, Occurrence } from '@/types';
 
 async function markBillPaid(item: Item, occKey: string) {
   if (item.kind !== 'bill') return;
@@ -44,10 +45,14 @@ export function BillsView() {
   const upcoming = useOccurrences(bills, startOfDay(now), addDays(endOfDay(now), 60));
 
   const monthOccurrences = useOccurrences(bills, startOfMonth(now), endOfMonthDate(now));
-  const monthlyTotal = monthOccurrences.reduce(
-    (sum, occ) => sum + (occ.item as BillItem).data.amount,
-    0,
+  const billOccurrences = useMemo(
+    () =>
+      monthOccurrences.filter((occ): occ is Occurrence & { item: BillItem } =>
+        isKind('bill')(occ.item),
+      ),
+    [monthOccurrences],
   );
+  const monthlyTotal = billOccurrences.reduce((sum, occ) => sum + occ.item.data.amount, 0);
   const monthlyPaid = sumRecordedPayments(monthOccurrences);
 
   const markPaid = (item: Item, occKey: string) => markBillPaid(item, occKey);
@@ -110,53 +115,55 @@ export function BillsView() {
           <section className="card p-4">
             <h2 className="mb-3 text-sm font-semibold text-fg">Upcoming (60 days)</h2>
             <div className="space-y-2">
-              {upcoming.map((occ) => {
-                const bill = occ.item as BillItem;
-                const paid = !!bill.data.payments?.[occ.occKey];
-                return (
-                  <div
-                    key={`${bill.id}-${occ.occKey}`}
-                    className="flex items-center gap-3 rounded-lg border border-border px-3 py-2"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => void markPaid(bill, occ.occKey)}
-                      aria-label={paid ? 'Mark unpaid' : 'Mark paid'}
-                      aria-pressed={paid}
-                      className={cn(
-                        'flex h-7 w-7 items-center justify-center rounded-full border transition-colors',
-                        paid
-                          ? 'border-emerald-500 bg-emerald-500 text-white'
-                          : 'border-border text-muted hover:border-accent',
-                      )}
+              {upcoming
+                .filter((occ): occ is Occurrence & { item: BillItem } => isKind('bill')(occ.item))
+                .map((occ) => {
+                  const bill = occ.item;
+                  const paid = !!bill.data.payments?.[occ.occKey];
+                  return (
+                    <div
+                      key={`${bill.id}-${occ.occKey}`}
+                      className="flex items-center gap-3 rounded-lg border border-border px-3 py-2"
                     >
-                      {paid && <CheckCircle2 size={14} />}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openEditor(bill, occ.occKey)}
-                      className="min-w-0 flex-1 text-left"
-                    >
-                      <div
+                      <button
+                        type="button"
+                        onClick={() => void markPaid(bill, occ.occKey)}
+                        aria-label={paid ? 'Mark unpaid' : 'Mark paid'}
+                        aria-pressed={paid}
                         className={cn(
-                          'truncate text-sm font-medium text-fg',
-                          paid && 'text-muted line-through',
+                          'flex h-7 w-7 items-center justify-center rounded-full border transition-colors',
+                          paid
+                            ? 'border-emerald-500 bg-emerald-500 text-white'
+                            : 'border-border text-muted hover:border-accent',
                         )}
                       >
-                        {bill.title || bill.data.payee || 'Bill'}
-                      </div>
-                      <div className="text-xs text-muted">
-                        {occ.occKey}
-                        {bill.data.autopay ? ' · autopay' : ''}
-                        {bill.data.account ? ` · ${bill.data.account}` : ''}
-                      </div>
-                    </button>
-                    <span className="text-sm font-semibold text-fg">
-                      {bill.data.currency} {bill.data.amount}
-                    </span>
-                  </div>
-                );
-              })}
+                        {paid && <CheckCircle2 size={14} />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditor(bill, occ.occKey)}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <div
+                          className={cn(
+                            'truncate text-sm font-medium text-fg',
+                            paid && 'text-muted line-through',
+                          )}
+                        >
+                          {bill.title || bill.data.payee || 'Bill'}
+                        </div>
+                        <div className="text-xs text-muted">
+                          {occ.occKey}
+                          {bill.data.autopay ? ' · autopay' : ''}
+                          {bill.data.account ? ` · ${bill.data.account}` : ''}
+                        </div>
+                      </button>
+                      <span className="text-sm font-semibold text-fg">
+                        {bill.data.currency} {bill.data.amount}
+                      </span>
+                    </div>
+                  );
+                })}
               {upcoming.length === 0 && (
                 <p className="text-sm text-muted">Nothing due in the next 60 days.</p>
               )}
