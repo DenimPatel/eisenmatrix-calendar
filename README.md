@@ -8,6 +8,8 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3.4-38B2AC?logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
 
+**Live demo:** [https://denimpatel.github.io/eisenmatrix-calendar/](https://denimpatel.github.io/eisenmatrix-calendar/)
+
 ---
 
 ## Why
