@@ -144,6 +144,7 @@ export function CalendarView() {
             <button
               key={m}
               type="button"
+              aria-pressed={mode === m}
               onClick={() => setMode(m)}
               className={cn(
                 'rounded-md px-3 py-1 text-xs font-medium capitalize transition-colors',

@@ -152,6 +152,33 @@ async function waitForOccurrences(host: HTMLElement, titles: string[]): Promise<
   throw new Error('calendar did not render the seeded items');
 }
 
+function pressedModes(host: HTMLElement): string[] {
+  return ['day', 'week', 'month', 'year'].filter((m) => {
+    const button = Array.from(host.querySelectorAll('button')).find((el) => el.textContent === m);
+    expect(button, `mode button "${m}"`).toBeDefined();
+    expect(button!.getAttribute('aria-pressed')).not.toBeNull();
+    return button!.getAttribute('aria-pressed') === 'true';
+  });
+}
+
+describe('CalendarView mode buttons', () => {
+  it('exposes exactly one pressed mode button and updates it on switch', async () => {
+    const mounted = await mountCalendar(1);
+    expect(pressedModes(mounted.host)).toEqual(['month']);
+
+    await switchMode(mounted.host, 'week');
+    expect(pressedModes(mounted.host)).toEqual(['week']);
+
+    await switchMode(mounted.host, 'year');
+    expect(pressedModes(mounted.host)).toEqual(['year']);
+
+    await switchMode(mounted.host, 'day');
+    expect(pressedModes(mounted.host)).toEqual(['day']);
+
+    await unmount(mounted);
+  });
+});
+
 describe('CalendarView heading', () => {
   it('renders exactly one level-1 heading named Calendar before any h2/h3', async () => {
     const mounted = await mountCalendar(1);
