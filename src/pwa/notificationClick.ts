@@ -21,7 +21,10 @@ export interface WindowClientLike {
 }
 
 export interface ClientsLike {
-  matchAll(options: { type: 'window'; includeUncontrolled: boolean }): Promise<WindowClientLike[]>;
+  matchAll(options: {
+    type: 'window';
+    includeUncontrolled: boolean;
+  }): Promise<readonly WindowClientLike[]>;
   openWindow(url: string): Promise<unknown>;
 }
 

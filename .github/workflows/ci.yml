@@ -36,6 +36,9 @@ jobs:
       - name: Typecheck
         run: npx tsc --version && npm run typecheck
 
+      - name: Typecheck service worker
+        run: npm run typecheck:sw
+
       - name: Lint
         run: npm run lint
 
