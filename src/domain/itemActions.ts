@@ -10,13 +10,14 @@ import {
 } from './recurrence';
 import { pruneExpiredAbsolute } from './reminders';
 import { habitStreak } from './stats';
-import type {
-  HistoryEntry,
-  Item,
-  ItemStatus,
-  OccurrenceState,
-  Priority,
-  RecurrenceRule,
+import {
+  MAX_HISTORY,
+  type HistoryEntry,
+  type Item,
+  type ItemStatus,
+  type OccurrenceState,
+  type Priority,
+  type RecurrenceRule,
 } from '@/types';
 
 function pushUndo(label: string, run: () => Promise<void> | void): string {
@@ -68,6 +69,11 @@ function buildHistory(existing: Item, patch: ItemPatch): HistoryEntry[] {
   return entries;
 }
 
+/** Append history entries, keeping only the newest `MAX_HISTORY`. */
+function appendHistory(existing: Item, patch: ItemPatch): HistoryEntry[] {
+  return [...existing.history, ...buildHistory(existing, patch)].slice(-MAX_HISTORY);
+}
+
 export async function createItemPersisted(item: Item): Promise<Item> {
   await itemRepo.create(item);
   pushUndo(`Create “${item.title}”`, async () => {
@@ -93,7 +99,7 @@ export async function saveItem(item: Item, options?: { silent?: boolean }): Prom
     // concurrent edit cannot make this save append history or restore a stale snapshot.
     const result = await itemRepo.updateAtomic(item.id, (stored) => ({
       ...patch,
-      history: [...stored.history, ...buildHistory(stored, patch)],
+      history: appendHistory(stored, patch),
     }));
     if (result) {
       pushUndo(`Edit “${item.title}”`, async () => {
@@ -102,7 +108,11 @@ export async function saveItem(item: Item, options?: { silent?: boolean }): Prom
     }
   } else {
     const descendants = await itemRepo.collectDescendants(item.id);
-    await itemRepo.create({ ...item, updatedAt: Date.now() });
+    await itemRepo.create({
+      ...item,
+      history: Array.isArray(item.history) ? item.history.slice(-MAX_HISTORY) : [],
+      updatedAt: Date.now(),
+    });
     pushUndo(`Create “${item.title}”`, async () => {
       await itemRepo.removeMany([item.id, ...descendants.map((child) => child.id)]);
     });
@@ -121,7 +131,9 @@ export async function patchItem(
   const result = await itemRepo.updateAtomic(id, (existing) => {
     const next: ItemPatch = { ...patch };
     if (options?.trackHistory !== false) {
-      next.history = [...existing.history, ...buildHistory(existing, patch)];
+      next.history = appendHistory(existing, patch);
+    } else {
+      next.history = existing.history.slice(-MAX_HISTORY);
     }
     return next;
   });
@@ -143,7 +155,7 @@ async function patchItemAtomic(
   const result = await itemRepo.updateAtomic(id, (existing) => {
     const patch = build(existing);
     if (!patch) return null;
-    return { ...patch, history: [...existing.history, ...buildHistory(existing, patch)] };
+    return { ...patch, history: appendHistory(existing, patch) };
   });
   if (!result) return undefined;
   pushUndo(options?.undoLabel ?? `Change “${result.before.title}”`, async () => {

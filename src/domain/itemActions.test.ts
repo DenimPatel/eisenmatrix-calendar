@@ -7,6 +7,7 @@ import {
   createItemsPersisted,
   deleteItem,
   deleteItems,
+  patchItem,
   pruneItemReminders,
   saveItem,
   setStatus,
@@ -22,7 +23,15 @@ import { upcomingReminders } from './reminders';
 import { habitStreak } from './stats';
 import { dateKeyOf, formatISODate, parseLocalDate } from '@/lib/date';
 import { addDays } from 'date-fns';
-import type { HabitItem, Item, Occurrence, RecurrenceRule, Reminder, TaskItem } from '@/types';
+import {
+  MAX_HISTORY,
+  type HabitItem,
+  type Item,
+  type Occurrence,
+  type RecurrenceRule,
+  type Reminder,
+  type TaskItem,
+} from '@/types';
 
 function task(id: string, title: string, parentId: string | null = null): Item {
   return normalizeItem({ ...createItem({ kind: 'task', title }), id, parentId });
@@ -210,6 +219,83 @@ describe('saveItem', () => {
 
     expect(await useUiStore.getState().undo()).toBe(true);
     expect(await itemRepo.get(created.id)).toBeUndefined();
+  });
+});
+
+describe('history cap', () => {
+  function historyEntries(count: number): Item['history'] {
+    return Array.from({ length: count }, (_, i) => ({
+      id: `h${i}`,
+      timestamp: i,
+      field: 'Title',
+      oldValue: `v${i - 1}`,
+      newValue: `v${i}`,
+      user: 'User',
+    }));
+  }
+
+  /** The stored row as written, bypassing `itemRepo`'s normalize-on-read. */
+  async function rawItem(id: string): Promise<Item> {
+    return (await db.items.get(id))!;
+  }
+
+  it('caps history at MAX_HISTORY via patchItem keeping newest, and undo still works', async () => {
+    const item = createItem({ kind: 'task', title: 'base' });
+    await itemRepo.create(item);
+
+    const edits = MAX_HISTORY + 10;
+    for (let i = 1; i <= edits; i++) {
+      await patchItem(item.id, { title: `Title ${i}` }, { silent: true });
+    }
+
+    const stored = await rawItem(item.id);
+    expect(stored.history).toHaveLength(MAX_HISTORY);
+    expect(stored.history[0]).toMatchObject({
+      field: 'Title',
+      oldValue: `Title ${edits - MAX_HISTORY}`,
+      newValue: `Title ${edits - MAX_HISTORY + 1}`,
+    });
+    expect(stored.history.at(-1)).toMatchObject({
+      field: 'Title',
+      oldValue: `Title ${edits - 1}`,
+      newValue: `Title ${edits}`,
+    });
+
+    expect(await useUiStore.getState().undo()).toBe(true);
+    const undone = await rawItem(item.id);
+    expect(undone.title).toBe(`Title ${edits - 1}`);
+    expect(undone.history).toHaveLength(MAX_HISTORY);
+  });
+
+  it('caps history on the saveItem and patchItemAtomic paths from an oversized row', async () => {
+    const item: Item = {
+      ...createItem({ kind: 'task', title: 'Seeded' }),
+      history: historyEntries(MAX_HISTORY + 20),
+    };
+    await itemRepo.create(item);
+
+    await saveItem({ ...item, title: 'Saved' }, { silent: true });
+
+    let stored = await rawItem(item.id);
+    expect(stored.title).toBe('Saved');
+    expect(stored.history).toHaveLength(MAX_HISTORY);
+    expect(stored.history.at(-1)).toMatchObject({
+      field: 'Title',
+      oldValue: 'Seeded',
+      newValue: 'Saved',
+    });
+
+    await toggleDone(stored);
+
+    stored = await rawItem(item.id);
+    expect(stored.status).toBe('done');
+    expect(stored.history).toHaveLength(MAX_HISTORY);
+    expect(stored.history.at(-2)).toMatchObject({
+      field: 'Status',
+      oldValue: 'todo',
+      newValue: 'done',
+    });
+    expect(stored.history.at(-1)?.field).toBe('Completed At');
   });
 });
 

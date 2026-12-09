@@ -1,6 +1,6 @@
 import { newId } from '@/lib/id';
 import { coerceItemShape, coerceRecurrence, isPlainObject } from '@/lib/itemValidation';
-import type { BaseItem, Item, ItemKind, Priority } from '@/types';
+import { MAX_HISTORY, type BaseItem, type Item, type ItemKind, type Priority } from '@/types';
 
 export function defaultDataFor(kind: ItemKind): Item['data'] {
   switch (kind) {
@@ -154,7 +154,7 @@ export function normalizeItem(partial: Partial<Item>): Item {
     updatedAt: partial.updatedAt ?? base.updatedAt,
     completedAt: partial.completedAt ?? null,
     archivedAt: partial.archivedAt ?? null,
-    history: Array.isArray(partial.history) ? partial.history : [],
+    history: Array.isArray(partial.history) ? partial.history.slice(-MAX_HISTORY) : [],
     occurrences: shape.occurrences,
     data: mergeDefaults(defaultDataFor(kind), partial.data),
   } as Item;

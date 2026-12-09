@@ -30,6 +30,9 @@ export interface HistoryEntry {
   user: string;
 }
 
+/** Maximum entries retained in an item's `history` trail; the newest are kept. */
+export const MAX_HISTORY = 50;
+
 export interface BaseItem {
   id: string;
   kind: ItemKind;
