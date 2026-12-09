@@ -132,6 +132,9 @@ export function ItemEditorSheet() {
   const [tagInput, setTagInput] = useState('');
   const [scope, setScope] = useState<'occurrence' | 'future' | 'all'>('all');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const discardReturnRef = useRef<HTMLElement | null>(null);
+  const keepEditingRef = useRef<HTMLButtonElement>(null);
   const children = useChildren(draft?.id ?? null);
   const titleRef = useRef<HTMLInputElement>(null);
 
@@ -143,11 +146,16 @@ export function ItemEditorSheet() {
       setTab('details');
       setScope(editor.item.recurrence && editor.occurrenceKey ? 'occurrence' : 'all');
       setConfirmDelete(false);
+      setConfirmDiscard(false);
     } else {
       setDraft(null);
       setSeed(null);
     }
   }, [editor.open, editor.item, editor.occurrenceKey]);
+
+  useEffect(() => {
+    if (confirmDiscard) keepEditingRef.current?.focus();
+  }, [confirmDiscard]);
 
   const isRecurring = !!draft?.recurrence;
 
@@ -175,6 +183,44 @@ export function ItemEditorSheet() {
   const scopedToOccurrence = !!draft.recurrence && !!editor.occurrenceKey && scope !== 'all';
   const skipOnly = scopedToOccurrence && scope === 'occurrence';
   const deleteUnavailable = scopedToOccurrence && scope === 'future';
+
+  // Switching to "all" reseeds the schedule from the series row, so compare against that
+  // baseline there; otherwise a scope switch alone (or an untouched occurrence seed) prompts.
+  const dirtyBaseline =
+    seed && scope === 'all' && editor.item
+      ? { ...seed, start: editor.item.start, end: editor.item.end, allDay: editor.item.allDay }
+      : seed;
+  const isDirty =
+    !!dirtyBaseline &&
+    (JSON.stringify(draft) !== JSON.stringify(dirtyBaseline) || tagInput.trim() !== '');
+
+  const requestClose = () => {
+    if (confirmDiscard) return;
+    if (confirmDelete) {
+      setConfirmDelete(false);
+      return;
+    }
+    if (!isDirty) {
+      closeEditor();
+      return;
+    }
+    const active = document.activeElement;
+    discardReturnRef.current =
+      active instanceof HTMLElement && active.closest('[role="dialog"]') ? active : null;
+    setConfirmDiscard(true);
+  };
+
+  const keepEditing = () => {
+    setConfirmDiscard(false);
+    const target = discardReturnRef.current;
+    if (target && document.contains(target)) target.focus();
+    else titleRef.current?.focus();
+  };
+
+  const discardChanges = () => {
+    setConfirmDiscard(false);
+    closeEditor();
+  };
 
   const changeScope = (next: 'occurrence' | 'future' | 'all') => {
     setConfirmDelete(false);
@@ -280,7 +326,7 @@ export function ItemEditorSheet() {
   return (
     <Sheet
       open={editor.open}
-      onClose={closeEditor}
+      onClose={requestClose}
       width="lg"
       initialFocusRef={titleRef}
       title={draft.title || 'Untitled'}
@@ -302,7 +348,7 @@ export function ItemEditorSheet() {
             {skipOnly ? 'Skip this occurrence' : 'Delete'}
           </Button>
           <div className="flex gap-2">
-            <Button variant="ghost" onClick={closeEditor}>
+            <Button variant="ghost" onClick={requestClose}>
               Cancel
             </Button>
             <Button variant="primary" onClick={handleSave}>
@@ -351,6 +397,25 @@ export function ItemEditorSheet() {
               whole series, or “This occurrence” to skip just this one.
             </p>
           )}
+        </div>
+      )}
+
+      {confirmDiscard && (
+        <div
+          role="alertdialog"
+          aria-label="Discard unsaved changes?"
+          className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300"
+        >
+          <p className="font-medium">Discard unsaved changes?</p>
+          <p className="mt-1">Your edits to “{draft.title}” have not been saved.</p>
+          <div className="mt-2 flex justify-end gap-2">
+            <Button ref={keepEditingRef} variant="ghost" size="sm" onClick={keepEditing}>
+              Keep editing
+            </Button>
+            <Button variant="danger" size="sm" onClick={discardChanges}>
+              Discard changes
+            </Button>
+          </div>
         </div>
       )}
 

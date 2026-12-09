@@ -187,10 +187,40 @@ describe('useKeyboardShortcuts', () => {
     await app.unmount();
   });
 
-  it('still runs undo from inside an open overlay', async () => {
+  it('does not undo persisted items while the editor is open and focus is outside a text input', async () => {
     const run = vi.fn();
     useUiStore.getState().pushUndo({ label: 'delete', run });
     useUiStore.getState().openEditor(createItem({ kind: 'task', title: 'Draft' }));
+    const app = await mountShortcuts();
+
+    await app.press('z', { metaKey: true });
+    expect(run).not.toHaveBeenCalled();
+    expect(useUiStore.getState().undoStack).toHaveLength(1);
+    expect(useUiStore.getState().toasts).toHaveLength(0);
+
+    // Native undo inside a text input is untouched while the editor is open.
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    const event = new KeyboardEvent('keydown', {
+      key: 'z',
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      input.dispatchEvent(event);
+    });
+    expect(event.defaultPrevented).toBe(false);
+    expect(run).not.toHaveBeenCalled();
+    input.remove();
+
+    await app.unmount();
+  });
+
+  it('still runs undo from inside a non-editor overlay', async () => {
+    const run = vi.fn();
+    useUiStore.getState().pushUndo({ label: 'delete', run });
+    useUiStore.getState().setCommandOpen(true);
     const app = await mountShortcuts();
 
     await app.press('z', { metaKey: true });
@@ -198,6 +228,23 @@ describe('useKeyboardShortcuts', () => {
     expect(run).toHaveBeenCalledTimes(1);
     expect(useUiStore.getState().undoStack).toHaveLength(0);
     expect(useUiStore.getState().toasts[0]?.message).toBe('Undone');
+
+    await app.unmount();
+  });
+
+  it('blocks Ctrl+K while the editor is open and opens the palette once it closes', async () => {
+    useUiStore.getState().openEditor(createItem({ kind: 'task', title: 'Draft' }));
+    const app = await mountShortcuts();
+
+    await app.press('k', { metaKey: true });
+    expect(useUiStore.getState().commandOpen).toBe(false);
+    expect(useUiStore.getState().editor.open).toBe(true);
+
+    await act(async () => {
+      useUiStore.getState().closeEditor();
+    });
+    await app.press('k', { metaKey: true });
+    expect(useUiStore.getState().commandOpen).toBe(true);
 
     await app.unmount();
   });
