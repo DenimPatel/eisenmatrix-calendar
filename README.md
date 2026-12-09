@@ -1,26 +1,32 @@
 # 🎯 EisenMatrix Calendar
 
-> A local-first personal operating system: Eisenhower Matrix, calendar, goals, habits,
-> bills, shopping lists, notes and reminders — in one installable, offline-capable app.
+Your tasks, habits, bills and goals live in four apps that disagree with each other.
+EisenMatrix Calendar keeps them in one local-first app with one recurrence engine.
+
+Unlike Todoist or Notion, there is no account, no server and no sync conflict —
+everything is in IndexedDB on your device.
+
+**Live demo:** [https://denimpatel.github.io/eisenmatrix-calendar/](https://denimpatel.github.io/eisenmatrix-calendar/)
+
+![Today dashboard](./docs/screenshots/today.png)
+
+![Eisenhower Matrix](./docs/screenshots/matrix.png)
 
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
 [![Vite](https://img.shields.io/badge/Vite-6.0-646CFF?logo=vite&logoColor=white)](https://vitejs.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3.4-38B2AC?logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
 
-**Live demo:** [https://denimpatel.github.io/eisenmatrix-calendar/](https://denimpatel.github.io/eisenmatrix-calendar/)
-
 ---
 
 ## Why
 
-A to-do app, a reminders app, a habit tracker and a bill tracker usually means four
-logins and four places your data can drift apart. EisenMatrix Calendar unifies all of it
-behind one **`Item`** model with a shared recurrence engine, reminder engine and
-calendar, so recurring anything stays consistent everywhere.
+EisenMatrix Calendar unifies all of it behind one **`Item`** model with a shared
+recurrence engine, reminder engine and calendar, so recurring anything stays consistent
+everywhere.
 
-Everything lives in **IndexedDB on your device**. There is no account, no server and no
-telemetry. It is 100% static and deploys to GitHub Pages.
+Everything lives in **IndexedDB on your device**. There is no telemetry. It is 100%
+static and deploys to GitHub Pages.
 
 ---
 
@@ -91,7 +97,7 @@ GitHub Pages.
 ### Quality gates
 
 ```bash
-npm run typecheck     # tsc --noEmit (strict)
+npm run typecheck     # tsc --noEmit && tsc -p tsconfig.sw.json
 npm run lint          # eslint .
 npm run format:check  # prettier --check .
 npm run test          # vitest run
@@ -110,19 +116,19 @@ npm run test          # vitest run
 
 ## Architecture at a glance
 
-| Concern       | Choice                                                |
-| ------------- | ----------------------------------------------------- |
-| UI            | React 19 + TypeScript (strict)                        |
-| Build         | Vite 6                                                |
-| Styling       | Tailwind + CSS-variable design tokens (light/dark)    |
-| Persistence   | IndexedDB via Dexie 4 (versioned schema + migrations) |
-| Reactive data | `dexie-react-hooks` `useLiveQuery`                    |
-| UI state      | Zustand                                               |
-| Routing       | `react-router-dom` `HashRouter`                       |
-| Drag & drop   | `@dnd-kit`                                            |
-| Dates         | `date-fns`                                            |
-| PWA           | `vite-plugin-pwa` (`injectManifest`)                  |
-| Tests         | Vitest + fake-indexeddb + jsdom                       |
+| Concern       | Choice                                                     |
+| ------------- | ---------------------------------------------------------- |
+| UI            | React 19 + TypeScript (strict)                             |
+| Build         | Vite 6                                                     |
+| Styling       | Tailwind + CSS-variable design tokens (light/dark)         |
+| Persistence   | IndexedDB via Dexie 4 (versioned schema + migrations)      |
+| Reactive data | `useLiveQuery` + shared `liveQuery`/`useSyncExternalStore` |
+| UI state      | Zustand                                                    |
+| Routing       | `react-router-dom` `HashRouter`                            |
+| Drag & drop   | `@dnd-kit`                                                 |
+| Dates         | `date-fns`                                                 |
+| PWA           | `vite-plugin-pwa` (`injectManifest`)                       |
+| Tests         | Vitest + fake-indexeddb + jsdom                            |
 
 All reads and writes go through repositories in `src/db/repository.ts`, and every
 mutation goes through `src/domain/itemActions.ts` (history + undo + toast). That boundary
