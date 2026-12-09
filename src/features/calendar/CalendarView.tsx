@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   addDays,
   addMonths,
@@ -30,10 +30,11 @@ import { createItem } from '@/domain/itemFactory';
 import { cn } from '@/lib/cn';
 import { weekdayLabels } from '@/lib/labels';
 import { ChevronLeft, ChevronRight, CalendarDays, Plus } from 'lucide-react';
+import { settingsRepo } from '@/db/repository';
 import { DEFAULT_SETTINGS } from '@/types/settings';
-import type { AppSettings, Occurrence } from '@/types';
+import type { AppSettings, CalendarMode, Occurrence } from '@/types';
 
-type CalendarMode = 'day' | 'week' | 'month' | 'year';
+const CALENDAR_MODES: CalendarMode[] = ['day', 'week', 'month', 'year'];
 
 const MONTH_CELL_LIMIT = 3;
 const YEAR_CARD_LIMIT = 5;
@@ -47,9 +48,34 @@ export function CalendarView() {
   const items = useItems();
   const openEditor = useUiStore((s) => s.openEditor);
   const settings = useSetting<AppSettings>('app', DEFAULT_SETTINGS);
-  const weekStartsOn = settings.weekStartsOn;
+  const weekStartsOn = settings.weekStartsOn ?? DEFAULT_SETTINGS.weekStartsOn;
   const [currentDate, setCurrentDate] = useState(new Date());
-  const [mode, setMode] = useState<CalendarMode>('month');
+  const [mode, setMode] = useState<CalendarMode>(DEFAULT_SETTINGS.calendarMode);
+  const appliedAnchor = useRef<string | null>(null);
+  const currentDateRef = useRef(currentDate);
+
+  // Restore the persisted mode/anchor once per stored anchor. Day mode keeps
+  // today's initial date instead of applying a stale anchor on remount.
+  useEffect(() => {
+    const savedMode = CALENDAR_MODES.includes(settings.calendarMode)
+      ? settings.calendarMode
+      : DEFAULT_SETTINGS.calendarMode;
+    setMode(savedMode);
+    const anchor = settings.calendarAnchor ?? DEFAULT_SETTINGS.calendarAnchor;
+    if (appliedAnchor.current === anchor) return;
+    appliedAnchor.current = anchor;
+    if (savedMode === 'day') return;
+    const parsed = parseLocalDate(anchor);
+    if (parsed) {
+      currentDateRef.current = parsed;
+      setCurrentDate(parsed);
+    }
+  }, [settings.calendarAnchor, settings.calendarMode]);
+
+  const persistCalendar = (patch: Partial<AppSettings>) => {
+    if (patch.calendarAnchor) appliedAnchor.current = patch.calendarAnchor;
+    void settingsRepo.merge<AppSettings>('app', patch, DEFAULT_SETTINGS).catch(() => undefined);
+  };
   const [expandedDay, setExpandedDay] = useState<string | null>(null);
 
   const interval = useMemo(() => {
@@ -88,19 +114,25 @@ export function CalendarView() {
   }, [occurrences]);
 
   const step = (direction: 1 | -1) => {
-    switch (mode) {
-      case 'day':
-        setCurrentDate((d) => addDays(d, direction));
-        break;
-      case 'week':
-        setCurrentDate((d) => addWeeks(d, direction));
-        break;
-      case 'month':
-        setCurrentDate((d) => addMonths(d, direction));
-        break;
-      default:
-        setCurrentDate((d) => addYears(d, direction));
-    }
+    const base = currentDateRef.current;
+    const next =
+      mode === 'day'
+        ? addDays(base, direction)
+        : mode === 'week'
+          ? addWeeks(base, direction)
+          : mode === 'month'
+            ? addMonths(base, direction)
+            : addYears(base, direction);
+    currentDateRef.current = next;
+    setCurrentDate(next);
+    persistCalendar({ calendarMode: mode, calendarAnchor: formatISODate(next) });
+  };
+
+  const goToday = () => {
+    const now = new Date();
+    currentDateRef.current = now;
+    setCurrentDate(now);
+    persistCalendar({ calendarMode: mode, calendarAnchor: formatISODate(now) });
   };
 
   const title = useMemo(() => {
@@ -127,7 +159,7 @@ export function CalendarView() {
             </Button>
             <button
               type="button"
-              onClick={() => setCurrentDate(new Date())}
+              onClick={goToday}
               className="min-h-6 px-2 text-xs font-medium text-muted hover:text-fg"
             >
               Today
@@ -145,7 +177,13 @@ export function CalendarView() {
               key={m}
               type="button"
               aria-pressed={mode === m}
-              onClick={() => setMode(m)}
+              onClick={() => {
+                setMode(m);
+                persistCalendar({
+                  calendarMode: m,
+                  calendarAnchor: formatISODate(currentDate),
+                });
+              }}
               className={cn(
                 'rounded-md px-3 py-1 text-xs font-medium capitalize transition-colors',
                 mode === m ? 'bg-accent text-accent-fg' : 'text-muted hover:text-fg',

@@ -7,6 +7,8 @@ import { CalendarView } from './CalendarView';
 import { itemRepo, settingsRepo } from '@/db/repository';
 import { createItem } from '@/domain/itemFactory';
 import {
+  addMonths,
+  addWeeks,
   endOfMonthDate,
   formatDisplayDate,
   formatISODate,
@@ -15,7 +17,7 @@ import {
   todayKey,
 } from '@/lib/date';
 import { expandOccurrences } from '@/domain/recurrence';
-import type { Item } from '@/types';
+import type { AppSettings, Item } from '@/types';
 import { DEFAULT_SETTINGS } from '@/types/settings';
 
 vi.mock('@/domain/recurrence', async (importOriginal) => {
@@ -426,6 +428,92 @@ describe('CalendarView year expansion', () => {
       expect(yearCardItems(mounted.host, formatDisplayDate(from, 'MMMM'))).toEqual(expected);
     }
 
+    await unmount(mounted);
+  });
+});
+
+async function mountCalendarPreserving(): Promise<Mounted> {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  await act(async () => {
+    root.render(
+      <DndContext>
+        <CalendarView />
+      </DndContext>,
+    );
+  });
+  return { host, root };
+}
+
+async function waitUntil(check: () => boolean, label: string): Promise<void> {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    if (check()) return;
+  }
+  throw new Error(label);
+}
+
+async function waitForPersisted(check: (s: AppSettings) => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    if (check(await settingsRepo.get<AppSettings>('app', DEFAULT_SETTINGS))) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error('calendar view was not persisted');
+}
+
+describe('CalendarView persisted view', () => {
+  beforeEach(async () => {
+    await itemRepo.replaceAll([]);
+  });
+
+  it('restores Week mode and a future anchored week after remount; Today resets', async () => {
+    const expectedAnchor = formatISODate(addWeeks(new Date(), 6));
+    const mounted = await mountCalendar(1);
+    await switchMode(mounted.host, 'week');
+    const next = Array.from(mounted.host.querySelectorAll('button')).find(
+      (el) => el.getAttribute('aria-label') === 'Next',
+    )!;
+    for (let i = 0; i < 6; i++) {
+      await act(async () => {
+        next.click();
+      });
+    }
+    await waitForPersisted((s) => s.calendarMode === 'week' && s.calendarAnchor === expectedAnchor);
+    await unmount(mounted);
+
+    const remounted = await mountCalendarPreserving();
+    await waitUntil(
+      () =>
+        pressedModes(remounted.host).includes('week') &&
+        firstDayKey(remounted.host) ===
+          formatISODate(startOfWeek(parseLocalDate(expectedAnchor)!, 1)),
+      'week mode and anchored week were not restored',
+    );
+
+    const todayButton = Array.from(remounted.host.querySelectorAll('button')).find(
+      (el) => el.textContent === 'Today',
+    )!;
+    await act(async () => {
+      todayButton.click();
+    });
+    expect(firstDayKey(remounted.host)).toBe(formatISODate(startOfWeek(new Date(), 1)));
+    await unmount(remounted);
+  });
+
+  it('shows today in Day mode on remount instead of a stale anchor', async () => {
+    await settingsRepo.set('app', {
+      ...DEFAULT_SETTINGS,
+      calendarMode: 'day',
+      calendarAnchor: formatISODate(addMonths(new Date(), 2)),
+    });
+    const mounted = await mountCalendarPreserving();
+    await waitUntil(() => pressedModes(mounted.host).includes('day'), 'day mode was not restored');
+    expect(mounted.host.querySelector('h2')?.textContent).toBe(
+      formatDisplayDate(new Date(), 'EEEE, MMM d, yyyy'),
+    );
     await unmount(mounted);
   });
 });
