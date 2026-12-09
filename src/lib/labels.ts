@@ -39,6 +39,20 @@ export const FREQUENCY_LABELS: Record<Frequency, string> = {
   yearly: 'Yearly',
 };
 
+/** Unit word for a habit streak label ("1 week streak"); daily/non-recurring default to day. */
+export function streakUnit(freq: Frequency | null | undefined): 'day' | 'week' | 'month' | 'year' {
+  switch (freq) {
+    case 'weekly':
+      return 'week';
+    case 'monthly':
+      return 'month';
+    case 'yearly':
+      return 'year';
+    default:
+      return 'day';
+  }
+}
+
 export const HORIZON_LABELS: Record<GoalData['horizon'], string> = {
   week: 'This week',
   month: 'This month',

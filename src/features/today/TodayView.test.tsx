@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { TodayView } from './TodayView';
@@ -7,7 +7,7 @@ import { db } from '@/db/schema';
 import { createItem } from '@/domain/itemFactory';
 import { addDays, formatISODate, todayKey } from '@/lib/date';
 import { useUiStore } from '@/store/useUiStore';
-import type { Item, ItemStatus } from '@/types';
+import type { Frequency, Item, ItemStatus } from '@/types';
 
 let habitSeq = 0;
 
@@ -164,6 +164,76 @@ describe('TodayView habit completion', () => {
     expect(mounted.host.textContent).not.toContain('✓');
 
     await mounted.unmount();
+  });
+});
+
+describe('TodayView habit off-schedule toggle and streak labels', () => {
+  function habitWithFreq(title: string, freq: Frequency | null): Item {
+    const base = createItem({ kind: 'habit', title: `${title} ${++habitSeq}`, start: todayKey() });
+    return {
+      ...base,
+      recurrence: freq === null ? null : { ...base.recurrence!, freq },
+    };
+  }
+
+  it('labels the streak by cadence for daily, non-recurring, weekly, monthly and yearly habits', async () => {
+    await db.items.bulkPut([
+      habitWithFreq('CadenceDaily', 'daily'),
+      habitWithFreq('CadencePlain', null),
+      habitWithFreq('CadenceWeekly', 'weekly'),
+      habitWithFreq('CadenceMonthly', 'monthly'),
+      habitWithFreq('CadenceYearly', 'yearly'),
+    ]);
+    const mounted = await mount(<TodayView />);
+
+    await waitForText(mounted.host, 'CadenceYearly');
+
+    const text = mounted.host.textContent ?? '';
+    expect(text).toContain('0 day streak');
+    expect(text).toContain('0 week streak');
+    expect(text).toContain('0 month streak');
+    expect(text).toContain('0 year streak');
+
+    await mounted.unmount();
+  });
+
+  it('disables the toggle with an explanatory label on a non-scheduled day', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      // Tuesday 2026-07-21 for a habit scheduled only on Mondays (from Mon 2026-07-20).
+      vi.setSystemTime(new Date('2026-07-21T12:00:00'));
+      const base = createItem({
+        kind: 'habit',
+        title: `MondayOnly ${++habitSeq}`,
+        start: '2026-07-20',
+      });
+      await db.items.bulkPut([
+        { ...base, recurrence: { ...base.recurrence!, freq: 'weekly', byWeekday: [1] } },
+      ]);
+      const mounted = await mount(<TodayView />);
+
+      try {
+        await waitForText(mounted.host, base.title);
+        const button = mounted.host.querySelector<HTMLButtonElement>(
+          'button[aria-label^="Not scheduled today"]',
+        );
+        expect(button).not.toBeNull();
+        expect(button!.disabled).toBe(true);
+        expect(mounted.host.textContent).toContain('Not scheduled today');
+        expect(mounted.host.textContent).toContain('0 week streak');
+
+        await act(async () => {
+          button!.click();
+        });
+
+        const stored = (await db.items.toArray())[0];
+        expect(stored.occurrences).toEqual({});
+      } finally {
+        await mounted.unmount();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
