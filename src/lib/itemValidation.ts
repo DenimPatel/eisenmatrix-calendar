@@ -6,6 +6,8 @@ import type {
   Item,
   ItemKind,
   ItemStatus,
+  List,
+  ListKind,
   OccurrenceOverride,
   OccurrenceStatus,
   Priority,
@@ -215,4 +217,67 @@ export function validateItem(input: unknown): ItemValidation {
   const recurrence = coerceRecurrence(input.recurrence);
   if (!recurrence.ok) return { ok: false, reason: recurrence.reason };
   return { ok: true, shape: coerceItemShape(input) };
+}
+
+const LIST_KINDS: ListKind[] = ['project', 'shopping', 'area'];
+
+// Semantic colour tokens defined in styles/index.css; `#rrggbb` values are also accepted.
+const LIST_COLOR_TOKENS = ['accent', 'q1', 'q2', 'q3', 'q4'];
+
+const MAX_LIST_NAME_LENGTH = 120;
+
+export type ListValidation = { ok: true; shape: List } | { ok: false; reason: string };
+
+function asListKind(value: unknown): ListKind {
+  return typeof value === 'string' && (LIST_KINDS as string[]).includes(value)
+    ? (value as ListKind)
+    : 'project';
+}
+
+function asListColor(value: unknown): string {
+  if (typeof value !== 'string') return 'accent';
+  if (/^#[0-9a-fA-F]{6}$/.test(value) || LIST_COLOR_TOKENS.includes(value)) return value;
+  return 'accent';
+}
+
+function asFiniteNumber(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+/**
+ * Validate one untrusted list row (backup import). A row without a usable
+ * `id`/`name` is rejected; every other field falls back to the in-app
+ * creation defaults in ListView. The shape is built field-by-field so
+ * unknown keys never reach persistence.
+ */
+export function validateList(input: unknown): ListValidation {
+  if (!isPlainObject(input)) return { ok: false, reason: 'not an object' };
+  if (typeof input.id !== 'string' || input.id.trim() === '') {
+    return { ok: false, reason: 'missing id' };
+  }
+  if (typeof input.name !== 'string' || input.name.trim() === '') {
+    return { ok: false, reason: 'missing name' };
+  }
+  const name = input.name.trim();
+  if (name.length > MAX_LIST_NAME_LENGTH) {
+    return { ok: false, reason: 'name too long' };
+  }
+  const now = Date.now();
+  return {
+    ok: true,
+    shape: {
+      id: input.id,
+      name,
+      kind: asListKind(input.kind),
+      color: asListColor(input.color),
+      icon: typeof input.icon === 'string' ? input.icon : 'list',
+      order: asFiniteNumber(input.order, 0),
+      archivedAt:
+        typeof input.archivedAt === 'number' && Number.isFinite(input.archivedAt)
+          ? input.archivedAt
+          : null,
+      createdAt: asFiniteNumber(input.createdAt, now),
+      updatedAt: asFiniteNumber(input.updatedAt, now),
+    },
+  };
 }

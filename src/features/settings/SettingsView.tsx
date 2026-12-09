@@ -4,6 +4,7 @@ import {
   FileJson,
   FileSpreadsheet,
   RefreshCw,
+  Sparkles,
   Trash2,
   Upload,
   CalendarClock,
@@ -21,6 +22,7 @@ import {
   backupToJSON,
   downloadFile,
   mergeImportedItems,
+  mergeImportedLists,
   parseBackup,
   pickFile,
   readTextFile,
@@ -30,6 +32,7 @@ import {
 import { csvToItems, itemsToCSV } from '@/lib/csv';
 import { itemsToICS } from '@/lib/ics';
 import { normalizeItem } from '@/domain/itemFactory';
+import { DEMO_SEED_KEY, buildSampleItems } from '@/lib/sampleData';
 import {
   LEGACY_MIGRATION_KEY,
   LEGACY_MIGRATION_VERSION,
@@ -76,9 +79,16 @@ function importSummary(
   overwritten: number,
   duplicated: number,
   invalid: number,
+  invalidLists = 0,
+  listCounts?: { imported: number; skipped: number; overwritten: number; duplicated: number },
 ): string {
   const summary = `Imported ${imported} items · skipped ${skipped} · overwritten ${overwritten} · duplicated ${duplicated}`;
-  return invalid > 0 ? `${summary} · invalid ${invalid}` : summary;
+  const withInvalid = invalid > 0 ? `${summary} · invalid ${invalid}` : summary;
+  const withInvalidLists =
+    invalidLists > 0 ? `${withInvalid} · invalid lists ${invalidLists}` : withInvalid;
+  return listCounts
+    ? `${withInvalidLists} · lists imported ${listCounts.imported} · lists skipped ${listCounts.skipped} · lists overwritten ${listCounts.overwritten} · lists duplicated ${listCounts.duplicated}`
+    : withInvalidLists;
 }
 
 export function SettingsView() {
@@ -99,6 +109,7 @@ export function SettingsView() {
   const [restoreTarget, setRestoreTarget] = useState<Snapshot | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Snapshot | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [confirmSample, setConfirmSample] = useState(false);
   const [importReport, setImportReport] = useState<string | null>(null);
   const [permission, setPermission] = useState<string>('default');
   const importDoneRef = useRef<HTMLButtonElement>(null);
@@ -163,8 +174,8 @@ export function SettingsView() {
       const parsed = parseBackup(restoreTarget.payload);
       if (parsed.invalid > 0) throw new Error(`Snapshot has ${parsed.invalid} invalid item(s)`);
       await backupRepo.add('pre-restore', JSON.stringify(buildBackup(items, lists)));
-      await itemRepo.replaceAll(parsed.items.map(normalizeItem));
       await listRepo.replaceAll(parsed.lists);
+      await itemRepo.replaceAll(parsed.items.map(normalizeItem));
     } catch (error) {
       pushToast({ message: `Restore failed: ${describeError(error)}`, tone: 'error' });
       return;
@@ -193,16 +204,37 @@ export function SettingsView() {
       if (!file) return;
       assertImportFileSize(file);
       const parsed = parseBackup(await readTextFile(file));
-      const incoming = parsed.items.map(normalizeItem);
+      const listMerge = mergeImportedLists(lists, parsed.lists, strategy);
+      const incoming = parsed.items.map((item) =>
+        item.listId && listMerge.idMap.has(item.listId)
+          ? { ...item, listId: listMerge.idMap.get(item.listId) }
+          : item,
+      );
+      const normalized = incoming.map(normalizeItem);
       const { toPut, skipped, overwritten, duplicated } = mergeImportedItems(
         items,
-        incoming,
+        normalized,
         strategy,
       );
+      if (listMerge.toPut.length) await listRepo.createMany(listMerge.toPut);
       await itemRepo.createMany(toPut);
-      if (parsed.lists.length) await listRepo.createMany(parsed.lists);
       setImportReport(
-        importSummary(toPut.length, skipped, overwritten, duplicated, parsed.invalid),
+        importSummary(
+          toPut.length,
+          skipped,
+          overwritten,
+          duplicated,
+          parsed.invalid,
+          parsed.invalidLists,
+          parsed.lists.length
+            ? {
+                imported: listMerge.toPut.length,
+                skipped: listMerge.skipped,
+                overwritten: listMerge.overwritten,
+                duplicated: listMerge.duplicated,
+              }
+            : undefined,
+        ),
       );
       pushToast({ message: 'Backup imported', tone: 'success' });
     } catch (error) {
@@ -265,6 +297,18 @@ export function SettingsView() {
     }
     setConfirmReset(false);
     pushToast({ message: 'All data cleared', tone: 'info' });
+  };
+
+  const loadSample = async () => {
+    try {
+      const sample = buildSampleItems();
+      await itemRepo.createMany(sample);
+      await settingsRepo.set(DEMO_SEED_KEY, { seededAt: Date.now() });
+      setConfirmSample(false);
+      pushToast({ message: `Loaded ${sample.length} sample items`, tone: 'success' });
+    } catch (error) {
+      pushToast({ message: `Sample data failed: ${describeError(error)}`, tone: 'error' });
+    }
   };
 
   const setNotifications = async (on: boolean) => {
@@ -457,6 +501,9 @@ export function SettingsView() {
           <Button variant="outline" size="sm" onClick={() => void importCSV()}>
             <Upload size={14} /> Import CSV
           </Button>
+          <Button variant="outline" size="sm" onClick={() => setConfirmSample(true)}>
+            <Sparkles size={14} /> Load sample data
+          </Button>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
@@ -531,6 +578,15 @@ export function SettingsView() {
         danger
         onConfirm={() => void deleteSnapshot()}
         onCancel={() => setDeleteTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={confirmSample}
+        title="Load sample data?"
+        message={`Add ${buildSampleItems().length} sample items (tasks, habits, bills, a goal and notes)? Existing items are kept; loading twice replaces the same sample items instead of duplicating them.`}
+        confirmLabel="Load sample data"
+        onConfirm={() => void loadSample()}
+        onCancel={() => setConfirmSample(false)}
       />
 
       <ConfirmDialog

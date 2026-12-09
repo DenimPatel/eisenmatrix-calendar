@@ -22,6 +22,7 @@ import {
 } from '@/db/migrations/notificationGate';
 import { ensureDbOpen, settingsRepo } from '@/db/repository';
 import { ensurePersistentStorage } from '@/lib/storage';
+import { maybeSeedDemo } from '@/lib/sampleData';
 import {
   DATABASE_UNAVAILABLE_MESSAGE,
   OFFLINE_UNAVAILABLE_MESSAGE,
@@ -119,6 +120,10 @@ export default function App({ onBootEffects }: AppProps = {}) {
     });
     // Ask once for persistent storage; a decline is recorded for the Settings warning.
     const storagePersistence = ensurePersistentStorage(settingsRepo);
+    // `?demo=1` links seed sample data once, only into an empty database.
+    void maybeSeedDemo().catch((error: unknown) => {
+      reportBootFailure('Sample data could not be loaded.', error);
+    });
     onBootEffectsRef.current?.({ legacy, notificationGate, storagePersistence });
     try {
       setupPWA();

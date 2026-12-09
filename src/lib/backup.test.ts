@@ -7,13 +7,14 @@ import {
   buildBackup,
   backupToJSON,
   mergeImportedItems,
+  mergeImportedLists,
   parseBackup,
   readTextFile,
   timestampedName,
 } from './backup';
 import { createItem, normalizeItem } from '@/domain/itemFactory';
 import { expandOccurrences } from '@/domain/recurrence';
-import type { Item } from '@/types';
+import type { Item, List } from '@/types';
 
 function item(id: string, title: string): Item {
   return normalizeItem({ ...createItem({ kind: 'task', title }), id });
@@ -230,6 +231,84 @@ describe('backup', () => {
     });
   });
 
+  describe('list validation on import', () => {
+    const payloadWithLists = (lists: unknown) =>
+      JSON.stringify({ app: 'eisenmatrix', version: 2, items: [], lists });
+
+    it('rejects the original reproduction payload instead of returning it verbatim', () => {
+      const parsed = parseBackup(
+        payloadWithLists([{ id: 'l1', name: 12345, color: {}, nested: { deep: [1, 2, 3] } }]),
+      );
+
+      expect(parsed.lists).toEqual([]);
+      expect(parsed.invalidLists).toBe(1);
+      expect(parsed.invalid).toBe(0);
+    });
+
+    it('imports valid neighbouring lists and counts rejects separately from items', () => {
+      const parsed = parseBackup(
+        payloadWithLists([
+          1,
+          null,
+          { id: 'bad', name: '   ' },
+          { id: 'good', name: 'Good', kind: 'shopping', color: '#112233', order: 3 },
+        ]),
+      );
+
+      expect(parsed.invalidLists).toBe(3);
+      expect(parsed.invalid).toBe(0);
+      expect(parsed.lists).toHaveLength(1);
+      expect(parsed.lists[0]).toMatchObject({
+        id: 'good',
+        name: 'Good',
+        kind: 'shopping',
+        color: '#112233',
+        order: 3,
+      });
+    });
+
+    it('applies creation defaults and drops unknown keys on an imported list', () => {
+      const before = Date.now();
+      const parsed = parseBackup(
+        payloadWithLists([
+          {
+            id: 'l1',
+            name: '  Groceries  ',
+            kind: 'bogus',
+            color: {},
+            icon: 42,
+            order: 'first',
+            archivedAt: 'never',
+            createdAt: 'then',
+            updatedAt: {},
+            nested: { deep: [1, 2, 3] },
+            bogus: true,
+          },
+        ]),
+      );
+      const after = Date.now();
+
+      expect(parsed.invalidLists).toBe(0);
+      expect(parsed.lists).toHaveLength(1);
+      const [list] = parsed.lists;
+      expect(list).toMatchObject({
+        id: 'l1',
+        name: 'Groceries',
+        kind: 'project',
+        color: 'accent',
+        icon: 'list',
+        order: 0,
+        archivedAt: null,
+      });
+      expect(list.createdAt).toBeGreaterThanOrEqual(before);
+      expect(list.createdAt).toBeLessThanOrEqual(after);
+      expect(list.updatedAt).toBeGreaterThanOrEqual(before);
+      expect(list.updatedAt).toBeLessThanOrEqual(after);
+      expect('nested' in list).toBe(false);
+      expect('bogus' in list).toBe(false);
+    });
+  });
+
   it('counts an item whose recurrence has an unknown frequency as invalid', () => {
     const parsed = parseBackup(
       JSON.stringify({
@@ -291,6 +370,58 @@ describe('backup', () => {
     expect(duplicate.duplicated).toBe(1);
     expect(duplicate.toPut.map((i) => i.id)).not.toContain('a');
     expect(duplicate.toPut).toHaveLength(2);
+  });
+
+  describe('mergeImportedLists', () => {
+    const list = (id: string, name: string, order = 0): List => ({
+      id,
+      name,
+      kind: 'project',
+      color: 'accent',
+      icon: 'list',
+      order,
+      archivedAt: null,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+
+    it('resolves list conflicts by strategy and always creates new-id lists', () => {
+      const existing = [list('a', 'Alpha'), list('b', 'Beta', 1)];
+      const incoming = [list('a', 'Alpha v2', 9), list('c', 'Gamma', 2)];
+
+      const skip = mergeImportedLists(existing, incoming, 'skip');
+      expect(skip.toPut.map((l) => l.id)).toEqual(['c']);
+      expect(skip.skipped).toBe(1);
+      expect(skip.overwritten).toBe(0);
+      expect(skip.duplicated).toBe(0);
+      expect(skip.idMap.size).toBe(0);
+
+      const overwrite = mergeImportedLists(existing, incoming, 'overwrite');
+      expect(overwrite.toPut.map((l) => l.name)).toEqual(['Alpha v2', 'Gamma']);
+      expect(overwrite.overwritten).toBe(1);
+      expect(overwrite.idMap.size).toBe(0);
+
+      const duplicate = mergeImportedLists(existing, incoming, 'duplicate');
+      expect(duplicate.duplicated).toBe(1);
+      expect(duplicate.toPut).toHaveLength(2);
+      expect(duplicate.toPut.map((l) => l.id)).not.toContain('a');
+      expect(duplicate.toPut[1].id).toBe('c');
+      const newIdForA = duplicate.idMap.get('a');
+      expect(newIdForA).toBeDefined();
+      expect(duplicate.toPut[0].id).toBe(newIdForA);
+      expect(duplicate.toPut[0]).toMatchObject({ name: 'Alpha v2', order: 9 });
+    });
+
+    it('maps a duplicated list id to one canonical new id', () => {
+      const duplicate = mergeImportedLists(
+        [list('a', 'Alpha')],
+        [list('a', 'Alpha v2'), list('a', 'Alpha v3')],
+        'duplicate',
+      );
+      expect(duplicate.duplicated).toBe(2);
+      expect(new Set(duplicate.toPut.map((l) => l.id)).size).toBe(1);
+      expect(duplicate.toPut[0].id).not.toBe('a');
+    });
   });
 
   it('builds timestamped filenames', () => {
