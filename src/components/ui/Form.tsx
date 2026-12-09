@@ -20,6 +20,7 @@ export function Select({ options, className, ...props }: SelectProps) {
 export interface FieldProps {
   label?: React.ReactNode;
   hint?: React.ReactNode;
+  error?: string;
   children: React.ReactNode;
   className?: string;
   htmlFor?: string;
@@ -38,15 +39,24 @@ function isLabelableChild(node: React.ReactNode): node is React.ReactElement<{ i
   return true;
 }
 
-export function Field({ label, hint, children, className, htmlFor }: FieldProps) {
+export function Field({ label, hint, error, children, className, htmlFor }: FieldProps) {
   const autoId = useId();
   const controlId = htmlFor ?? autoId;
   const labelable = isLabelableChild(children);
-  // Cloning the id onto the control turns the sibling label into its accessible name; a
-  // wrapper child (a group of inputs) keeps the label presentational and names its own
-  // controls, because one `for` cannot point at several inputs.
+  const hintId = hint ? `${controlId}-hint` : undefined;
+  const errorId = error ? `${controlId}-error` : undefined;
+  const describedBy = [hintId, errorId].filter(Boolean).join(' ') || undefined;
+  const extraProps: Record<string, unknown> = {};
+  if (error) extraProps['aria-invalid'] = true;
+  if (describedBy) extraProps['aria-describedby'] = describedBy;
+  // Cloning the id (and any error wiring) onto the control turns the sibling label into its
+  // accessible name; a wrapper child (a group of inputs) keeps the label presentational and
+  // names its own controls, because one `for` cannot point at several inputs.
   const control = labelable
-    ? React.cloneElement(children, { id: children.props.id ?? controlId })
+    ? React.cloneElement(children as React.ReactElement<Record<string, unknown>>, {
+        id: children.props.id ?? controlId,
+        ...extraProps,
+      })
     : children;
   return (
     <div className={cn('space-y-1.5', className)}>
@@ -59,7 +69,16 @@ export function Field({ label, hint, children, className, htmlFor }: FieldProps)
         </label>
       )}
       {control}
-      {hint && <p className="text-xs text-muted">{hint}</p>}
+      {hint && (
+        <p id={hintId} className="text-xs text-muted">
+          {hint}
+        </p>
+      )}
+      {error && (
+        <p id={errorId} role="alert" className="text-xs text-rose-600 dark:text-rose-400">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

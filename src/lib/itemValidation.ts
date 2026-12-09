@@ -1,3 +1,4 @@
+import { parseLocalDate } from './date';
 import { ITEM_KINDS, ITEM_STATUSES } from '@/types';
 import type {
   ChecklistEntry,
@@ -179,6 +180,31 @@ export function coerceItemShape(input: unknown): ItemShape {
 }
 
 export type ItemValidation = { ok: true; shape: ItemShape } | { ok: false; reason: string };
+
+/** Field-level save errors for editor drafts; an absent key means the field is valid. */
+export interface ItemFieldErrors {
+  title?: string;
+  end?: string;
+}
+
+/** Blank titles and inverted ranges a draft must not persist. Unlike `validateItem` (the import
+ * shape gate), this reports every offending editor field at once so the UI can tie errors inline. */
+export function itemFieldErrors(input: {
+  title?: unknown;
+  start?: unknown;
+  end?: unknown;
+}): ItemFieldErrors {
+  const errors: ItemFieldErrors = {};
+  if (typeof input.title !== 'string' || input.title.trim() === '') {
+    errors.title = 'Title is required.';
+  }
+  const start = typeof input.start === 'string' ? parseLocalDate(input.start) : null;
+  const end = typeof input.end === 'string' ? parseLocalDate(input.end) : null;
+  if (start && end && end.getTime() < start.getTime()) {
+    errors.end = 'End must be on or after start.';
+  }
+  return errors;
+}
 
 /** Reject values that cannot become an item; otherwise return the coerced shape. */
 export function validateItem(input: unknown): ItemValidation {

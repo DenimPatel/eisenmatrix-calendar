@@ -883,3 +883,141 @@ describe('ItemEditorSheet time inputs', () => {
     await mounted.unmount();
   });
 });
+
+describe('ItemEditorSheet save validation and due preservation', () => {
+  function scheduledItem(dueAt: string): Item {
+    const item = createItem({
+      kind: 'task',
+      title: 'Plan',
+      start: '2026-07-20T09:00',
+      end: '2026-07-20T10:00',
+      allDay: false,
+    });
+    item.dueAt = dueAt;
+    return item;
+  }
+
+  const endInput = (host: HTMLElement) =>
+    host.querySelectorAll<HTMLInputElement>('input[type="datetime-local"]')[1];
+
+  it('blocks save with a blank title inline error and persists nothing', async () => {
+    const item = scheduledItem('2026-07-20T09:00');
+    await itemRepo.create(item);
+    useUiStore.getState().openEditor(item);
+    const mounted = await mountEditor();
+
+    await editInput(mounted.host.querySelector('input.input')!, '   ');
+    await clickButton(mounted.host, 'Save');
+
+    expect(useUiStore.getState().editor.open).toBe(true);
+    expect(mounted.host.textContent).toContain('Title is required.');
+    expect(mounted.host.querySelector('input.input')!.getAttribute('aria-invalid')).toBe('true');
+    expect((await itemRepo.get(item.id))!.title).toBe('Plan');
+
+    await mounted.unmount();
+  });
+
+  it('blocks an inverted end on series save with an error on End, then saves once fixed', async () => {
+    const item = scheduledItem('2026-07-20T09:00');
+    await itemRepo.create(item);
+    useUiStore.getState().openEditor(item);
+    const mounted = await mountEditor();
+
+    await clickButton(mounted.host, 'Schedule');
+    await editInput(endInput(mounted.host), '2026-07-20T08:00');
+    await clickButton(mounted.host, 'Save');
+
+    expect(useUiStore.getState().editor.open).toBe(true);
+    expect(mounted.host.textContent).toContain('End must be on or after start.');
+    expect(endInput(mounted.host).getAttribute('aria-invalid')).toBe('true');
+    expect((await itemRepo.get(item.id))!.end).toBe('2026-07-20T10:00');
+
+    await editInput(endInput(mounted.host), '2026-07-20T11:00');
+    expect(mounted.host.textContent).not.toContain('End must be on or after start.');
+    await clickButton(mounted.host, 'Save');
+
+    expect(useUiStore.getState().editor.open).toBe(false);
+    expect((await itemRepo.get(item.id))!.end).toBe('2026-07-20T11:00');
+
+    await mounted.unmount();
+  });
+
+  it('blocks inverted ranges on the occurrence and future save paths too', async () => {
+    const item = recurringItem();
+    await itemRepo.create(item);
+    useUiStore.getState().openEditor(item, '2026-07-20');
+    const mounted = await mountEditor();
+
+    await clickButton(mounted.host, 'Schedule');
+    await editInput(endInput(mounted.host), '2026-07-20T08:00');
+    await clickButton(mounted.host, 'Save');
+
+    expect(useUiStore.getState().editor.open).toBe(true);
+    expect(mounted.host.textContent).toContain('End must be on or after start.');
+    expect((await itemRepo.get(item.id))!.recurrence?.overrides).toEqual({});
+
+    await clickButton(mounted.host, 'This and future');
+    await clickButton(mounted.host, 'Save');
+
+    expect(useUiStore.getState().editor.open).toBe(true);
+    expect(await itemRepo.all()).toHaveLength(1);
+    expect((await itemRepo.get(item.id))!.end).toBeNull();
+
+    await mounted.unmount();
+  });
+
+  it('leaves a distinct due date unchanged across an All day on/off round trip', async () => {
+    const item = scheduledItem('2026-07-21T09:00');
+    await itemRepo.create(item);
+    useUiStore.getState().openEditor(item);
+    const mounted = await mountEditor();
+
+    await clickButton(mounted.host, 'Schedule');
+    const allDay = mounted.host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    for (let i = 0; i < 2; i++) {
+      await act(async () => {
+        allDay.click();
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      });
+    }
+    await clickButton(mounted.host, 'Save');
+
+    expect((await itemRepo.get(item.id))!.dueAt).toBe('2026-07-21T09:00');
+
+    await mounted.unmount();
+  });
+
+  it('shifts a distinct due date by the same offset as a start-date edit', async () => {
+    const item = scheduledItem('2026-07-21T09:00');
+    await itemRepo.create(item);
+    useUiStore.getState().openEditor(item);
+    const mounted = await mountEditor();
+
+    await clickButton(mounted.host, 'Schedule');
+    await editInput(mounted.host.querySelector('input[type="date"]')!, '2026-07-22');
+    await editInput(endInput(mounted.host), '2026-07-22T10:00');
+    await clickButton(mounted.host, 'Save');
+
+    const saved = (await itemRepo.get(item.id))!;
+    expect(saved.start).toBe('2026-07-22T09:00');
+    expect(saved.dueAt).toBe('2026-07-23T09:00');
+
+    await mounted.unmount();
+  });
+
+  it('moves due with the start only when due equalled the old start', async () => {
+    const item = scheduledItem('2026-07-20T09:00');
+    await itemRepo.create(item);
+    useUiStore.getState().openEditor(item);
+    const mounted = await mountEditor();
+
+    await clickButton(mounted.host, 'Schedule');
+    await editInput(mounted.host.querySelector('input[type="date"]')!, '2026-07-22');
+    await editInput(endInput(mounted.host), '2026-07-22T10:00');
+    await clickButton(mounted.host, 'Save');
+
+    expect((await itemRepo.get(item.id))!.dueAt).toBe('2026-07-22T09:00');
+
+    await mounted.unmount();
+  });
+});
