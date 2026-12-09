@@ -502,3 +502,69 @@ describe('TodayView tomorrow preview', () => {
     await mounted.unmount();
   });
 });
+
+describe('TodayView completed collapse', () => {
+  function completedToggle(scope: HTMLElement): HTMLButtonElement | undefined {
+    return Array.from(scope.querySelectorAll('button')).find((el) =>
+      el.textContent?.includes('Completed ('),
+    );
+  }
+
+  it('collapses completed at the agenda bottom and restores working checkboxes on expand', async () => {
+    const today = todayKey();
+    await db.items.bulkPut([
+      createItem({ kind: 'task', title: 'Done thing', start: today, status: 'done' }),
+      createItem({ kind: 'task', title: 'Open thing', start: today }),
+    ]);
+    const mounted = await mount(<TodayView />);
+
+    await waitForText(mounted.host, 'Completed (1)');
+    const agenda = sectionByTitle(mounted.host, "Today's agenda")!;
+    expect(mounted.host.textContent).toContain('1/2 done');
+    expect(agenda.textContent).toContain('Open thing');
+    expect(agenda.textContent).not.toContain('Done thing');
+    expect((agenda.textContent ?? '').indexOf('Open thing')).toBeLessThan(
+      (agenda.textContent ?? '').indexOf('Completed (1)'),
+    );
+    expect(sectionByTitle(mounted.host, 'Tomorrow')?.textContent).not.toContain('Done thing');
+    const toggle = completedToggle(agenda)!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+
+    await act(async () => {
+      toggle.click();
+    });
+    const completed = sectionByTitle(mounted.host, 'Completed')!;
+    expect(completedToggle(completed)?.getAttribute('aria-expanded')).toBe('true');
+    expect(completed.textContent).toContain('Done thing');
+    const checkbox = completed.querySelector<HTMLButtonElement>(
+      'button[aria-label="Mark as not done"]',
+    );
+    expect(checkbox).not.toBeNull();
+
+    await act(async () => {
+      checkbox!.click();
+    });
+    await waitForText(mounted.host, '0/2 done');
+    expect(sectionByTitle(mounted.host, 'Completed')).toBeUndefined();
+    expect(sectionByTitle(mounted.host, "Today's agenda")?.textContent).toContain('Done thing');
+
+    await mounted.unmount();
+  });
+
+  it('shows no empty state when the agenda has only completed items', async () => {
+    await db.items.bulkPut([
+      createItem({ kind: 'task', title: 'Only done', start: todayKey(), status: 'done' }),
+    ]);
+    const mounted = await mount(<TodayView />);
+
+    await waitForText(mounted.host, 'Completed (1)');
+    const agenda = sectionByTitle(mounted.host, "Today's agenda")!;
+    expect(agendaHeading(mounted.host)?.textContent).toBe("Today's agenda1");
+    expect(mounted.host.textContent).toContain('1/1 done');
+    expect(agenda.textContent).not.toContain('Nothing scheduled today');
+    expect(agenda.textContent).not.toContain('Only done');
+    expect(completedToggle(agenda)?.getAttribute('aria-expanded')).toBe('false');
+
+    await mounted.unmount();
+  });
+});

@@ -22,7 +22,7 @@ import { selectNextUp } from '@/domain/nextUp';
 import { parseLocalDate } from '@/lib/date';
 import { streakUnit } from '@/lib/labels';
 import { cn } from '@/lib/cn';
-import { CheckCircle2, Plus, Sparkles, TriangleAlert } from 'lucide-react';
+import { CheckCircle2, ChevronDown, Plus, Sparkles, TriangleAlert } from 'lucide-react';
 import type { BillItem, HabitItem, Item, Occurrence } from '@/types';
 
 const OVERDUE_LIMIT = 6;
@@ -95,6 +95,7 @@ export function TodayView() {
   });
   const toggleSection = (key: CollapsibleSection) =>
     setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
+  const [showCompleted, setShowCompleted] = useState(false);
 
   const now = new Date();
   const todayStart = startOfDay(now);
@@ -130,6 +131,8 @@ export function TodayView() {
   const unpaidBills = weekAhead.filter(isBillUnpaid);
 
   const agenda = todays.filter((occ) => occ.item.kind !== 'habit' && occ.status !== 'cancelled');
+  const openAgenda = agenda.filter((occ) => occ.status !== 'done');
+  const completedAgenda = agenda.filter((occ) => occ.status === 'done');
 
   const nextUp = selectNextUp(agenda);
 
@@ -224,7 +227,7 @@ export function TodayView() {
             }
           >
             <div className="space-y-2">
-              {agenda.map((occ) => (
+              {openAgenda.map((occ) => (
                 <ItemCard
                   key={`${occ.item.id}-${occ.occKey}`}
                   item={occ.item}
@@ -235,6 +238,39 @@ export function TodayView() {
                   onEdit={openEditor}
                 />
               ))}
+              {completedAgenda.length > 0 && (
+                <section className="border-t border-border pt-2">
+                  <h2>
+                    <button
+                      type="button"
+                      aria-expanded={showCompleted}
+                      onClick={() => setShowCompleted((v) => !v)}
+                      className="flex items-center gap-1.5 rounded-md px-1 py-1 text-sm font-medium text-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    >
+                      <ChevronDown
+                        size={14}
+                        className={cn('transition-transform', showCompleted && 'rotate-180')}
+                      />
+                      Completed ({completedAgenda.length})
+                    </button>
+                  </h2>
+                  {showCompleted && (
+                    <div className="mt-2 space-y-2">
+                      {completedAgenda.map((occ) => (
+                        <ItemCard
+                          key={`${occ.item.id}-${occ.occKey}`}
+                          item={occ.item}
+                          occurrenceKey={occ.occKey}
+                          start={occ.start}
+                          status={occ.status}
+                          showKind
+                          onEdit={openEditor}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
               {agenda.length === 0 && (
                 <EmptyState
                   icon={<CheckCircle2 size={20} />}
