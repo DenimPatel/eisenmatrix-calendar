@@ -15,7 +15,7 @@ The app is a React 19 + TypeScript + Vite SPA. It uses:
 
 | Concern          | Choice                                                             |
 | ---------------- | ------------------------------------------------------------------ |
-| Framework        | React 19 + TypeScript (strict)                                     |
+| Framework        | React 19 + TypeScript 6.0.3 (strict; single `typescript` compiler) |
 | Build            | Vite 6                                                             |
 | Styling          | Tailwind CSS (real build, not CDN) with CSS-variable design tokens |
 | Persistence      | IndexedDB via Dexie 4 (versioned schema + migrations)              |
