@@ -6,7 +6,7 @@ import { ListView } from './ListView';
 import { db } from '@/db/schema';
 import { itemRepo } from '@/db/repository';
 import { createItem } from '@/domain/itemFactory';
-import { useUiStore } from '@/store/useUiStore';
+import { useUiStore, type Filters } from '@/store/useUiStore';
 
 interface Mounted {
   host: HTMLElement;
@@ -425,6 +425,106 @@ describe('ListView restore archived items', () => {
     );
     expect(await itemRepo.all()).toHaveLength(0);
 
+    await unmount(mounted);
+  });
+});
+
+describe('ListView bulk actions: grouped undo and hidden selections', () => {
+  async function selectRow(host: HTMLElement, title: string): Promise<void> {
+    const box = host.querySelector<HTMLInputElement>(`input[aria-label="Select ${title}"]`);
+    expect(box).not.toBeNull();
+    await act(async () => {
+      box!.click();
+    });
+  }
+
+  it('bulk-completing 3 visible items pushes one undo entry and one toast', async () => {
+    for (const title of ['Alpha task', 'Beta task', 'Gamma task']) {
+      await itemRepo.create(createItem({ kind: 'task', title }));
+    }
+    const mounted = await mountList();
+    await waitForRow(mounted.host, 'Alpha task');
+    const selectAll = mounted.host.querySelector<HTMLInputElement>(
+      'input[aria-label="Select all"]',
+    );
+    await act(async () => {
+      selectAll!.click();
+    });
+    await waitForText(mounted.host, '3 selected');
+
+    await act(async () => {
+      buttonByText(mounted.host, 'Complete')!.click();
+    });
+    await waitFor(() => !mounted.host.textContent?.includes('3 selected'), 'selection not cleared');
+    expect((await itemRepo.all()).map((i) => i.status).sort()).toEqual(['done', 'done', 'done']);
+    expect(useUiStore.getState().undoStack.map((e) => e.label)).toEqual(['Complete 3 items']);
+    expect(useUiStore.getState().toasts.map((t) => t.message)).toEqual(['Completed 3 items']);
+
+    await act(async () => {
+      await useUiStore.getState().undo();
+    });
+    await waitFor(
+      () => bodyRows(mounted.host).every((row) => row.textContent?.includes('To Do')),
+      'items not restored',
+    );
+    expect((await itemRepo.all()).map((i) => i.status).sort()).toEqual(['todo', 'todo', 'todo']);
+    await unmount(mounted);
+  });
+
+  it('clears the selection on list/search/kind/status/archived changes; hidden items stay untouched', async () => {
+    await itemRepo.create(createItem({ kind: 'task', title: 'Alpha hidden' }));
+    await itemRepo.create(createItem({ kind: 'task', title: 'Beta visible' }));
+    const mounted = await mountList();
+    await waitForRow(mounted.host, 'Alpha hidden');
+    const apply = async (patch: Partial<Filters>) => {
+      await act(async () => {
+        useUiStore.getState().setFilters(patch);
+      });
+    };
+    const expectCleared = async () => {
+      await waitFor(
+        () => !mounted.host.textContent?.includes('1 selected'),
+        'selection was not cleared after filter change',
+      );
+      expect(buttonByText(mounted.host, 'Complete')).toBeUndefined();
+    };
+    const reselect = async () => {
+      await waitForRow(mounted.host, 'Alpha hidden');
+      await selectRow(mounted.host, 'Alpha hidden');
+      await waitForText(mounted.host, '1 selected');
+    };
+
+    await selectRow(mounted.host, 'Alpha hidden');
+    await waitForText(mounted.host, '1 selected');
+    await apply({ search: 'Beta visible' });
+    await expectCleared();
+    await apply({ search: '' });
+    await reselect();
+    await apply({ kinds: ['event'] });
+    await expectCleared();
+    await apply({ kinds: [] });
+    await reselect();
+    await apply({ statuses: ['done'] });
+    await expectCleared();
+    await apply({ statuses: [] });
+    await reselect();
+    await apply({ listId: 'some-other-list' });
+    await expectCleared();
+    await apply({ listId: null });
+    await reselect();
+    const archivedLabel = Array.from(mounted.host.querySelectorAll('label')).find(
+      (el) => el.textContent?.trim() === 'Archived',
+    );
+    await act(async () => {
+      archivedLabel?.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    });
+    await expectCleared();
+
+    const alpha = (await itemRepo.all()).find((i) => i.title === 'Alpha hidden')!;
+    expect(alpha.status).toBe('todo');
+    expect(alpha.archivedAt).toBeNull();
+    expect(alpha.listId).toBeNull();
+    expect(useUiStore.getState().undoStack).toEqual([]);
     await unmount(mounted);
   });
 });
