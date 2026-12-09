@@ -1,0 +1,65 @@
+name: Bug report
+description: Report a problem with EisenMatrix Calendar
+title: '[Bug]: '
+labels: ['bug']
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Describe the problem you encountered.
+    validations:
+      required: true
+  - type: textarea
+    id: what-expected
+    attributes:
+      label: What you expected
+      description: Describe what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps-to-reproduce
+    attributes:
+      label: Steps to reproduce
+      description: List the steps that reliably reproduce the problem.
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: input
+    id: browser-and-version
+    attributes:
+      label: Browser and version
+      description: e.g. Firefox 128 on macOS, or Safari 17 on iOS.
+    validations:
+      required: true
+  - type: dropdown
+    id: installed-as-pwa
+    attributes:
+      label: Installed as a PWA?
+      options:
+        - 'yes'
+        - 'no'
+        - 'not sure'
+    validations:
+      required: false
+  - type: dropdown
+    id: approximate-number-of-items
+    attributes:
+      label: Approximate number of items
+      options:
+        - '0'
+        - '1-50'
+        - '50-500'
+        - '500+'
+    validations:
+      required: false
+  - type: textarea
+    id: console-errors
+    attributes:
+      label: Console errors
+      description: Paste any relevant browser console errors, if any.
+    validations:
+      required: false
