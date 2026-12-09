@@ -126,6 +126,33 @@ describe('ics', () => {
     expect(lines).not.toContain('TRIGGER:PT0M');
   });
 
+  it('exports an absolute reminder as a VALUE=DATE-TIME trigger', () => {
+    const item = createItem({
+      kind: 'task',
+      title: 'Water plants',
+      start: '2026-12-07',
+      allDay: true,
+    });
+    item.reminders = [{ id: 'r2', absolute: Date.UTC(2026, 11, 7, 15, 0) }];
+    const lines = itemsToICS([item]).split('\r\n');
+    expect(lines).toContain('BEGIN:VALARM');
+    expect(lines).toContain('TRIGGER;VALUE=DATE-TIME:20261207T150000Z');
+    expect(lines).toContain('END:VALARM');
+  });
+
+  it('prefers offsetMinutes over absolute when both are present', () => {
+    const item = createItem({
+      kind: 'task',
+      title: 'Water plants',
+      start: '2026-12-07',
+      allDay: true,
+    });
+    item.reminders = [{ id: 'r2', offsetMinutes: -30, absolute: Date.UTC(2026, 11, 7, 15, 0) }];
+    const lines = itemsToICS([item]).split('\r\n');
+    expect(lines).toContain('TRIGGER:-PT30M');
+    expect(lines.some((line) => line.startsWith('TRIGGER;VALUE=DATE-TIME'))).toBe(false);
+  });
+
   it('falls back to PT0M for a malformed timeOfDay without throwing', () => {
     const item = createItem({
       kind: 'task',
