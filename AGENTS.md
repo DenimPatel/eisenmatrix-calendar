@@ -19,7 +19,7 @@ The app is a React 19 + TypeScript + Vite SPA. It uses:
 | Build            | Vite 6                                                             |
 | Styling          | Tailwind CSS (real build, not CDN) with CSS-variable design tokens |
 | Persistence      | IndexedDB via Dexie 4 (versioned schema + migrations)              |
-| Reactive data    | `dexie-react-hooks` `useLiveQuery`                                 |
+| Reactive data    | Split: `useLiveQuery` + shared `liveQuery`/`useSyncExternalStore`  |
 | UI/session state | Zustand                                                            |
 | Routing          | `react-router-dom` `HashRouter` (works on the Pages subpath)       |
 | Drag & drop      | `@dnd-kit/core` (+ `sortable`, `utilities`)                        |
@@ -126,12 +126,23 @@ Enums use stable lowercase slugs (`'todo'`, `'doing'`, `'done'`, `'cancelled'`,
 
 ### Data flow
 
-1. Components read data with `useLiveQuery` wrappers in `src/hooks/useData.ts`
-   (`useItems`, `useLists`, `useSetting`, …).
-2. Mutations go through `src/domain/itemActions.ts`, never directly to Dexie.
-   Actions record `history`, push an undo entry, and show a toast.
-3. `src/db/repository.ts` is the **only** module that touches Dexie tables. This is the
-   seam a future `SyncAdapter` plugs into.
+1. Components read data with wrappers in `src/hooks/useData.ts`: `useItems`/
+   `useArchivedItems` share a single `liveQuery(() => itemRepo.all())` subscription
+   (`subscribeItems`) read via `useSyncExternalStore`, while `useItem`/`useLists`/
+   `useChildren`/`useSetting` use `useLiveQuery` from `dexie-react-hooks`. All of
+   these queries delegate to repositories.
+2. Item mutations go through `src/domain/itemActions.ts` — they record `history`,
+   push an undo entry, and show a toast — and never directly to Dexie outside
+   `src/db/`. List, settings, import, and reset writes instead call repositories
+   directly from features (e.g. `listRepo.create` in `ListView`, `QuickAdd`, and
+   `ShoppingView`; `settingsRepo.merge`, `itemRepo.createMany`,
+   `itemRepo.replaceAll`/`listRepo.replaceAll` in `SettingsView`).
+3. In production feature/store code, `src/db/repository.ts` is the **only** module
+   that touches Dexie tables, with two exceptions: the sanctioned
+   `src/db/migrations/legacyTasks.ts`, which reads/writes `db.settings`/
+   `db.backups`/`db.items` directly (still inside `src/db/`, so the
+   no-Dexie-outside-`src/db/` rule holds), and tests, which hit `db.*` and
+   repositories directly. This is the seam a future `SyncAdapter` plugs into.
 4. UI/session state lives in `src/store/useUiStore.ts`.
 
 ### Recurrence engine
