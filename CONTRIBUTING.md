@@ -5,6 +5,9 @@ contributor path; [AGENTS.md](./AGENTS.md) is the canonical architecture and
 conventions document — read it before changing shared engines, persistence,
 or dates, and follow it where this file summarises it.
 
+By participating in this project you agree to follow the
+[Code of Conduct](./CODE_OF_CONDUCT.md).
+
 ## Prerequisites
 
 - Node 24, as pinned in `.nvmrc` (CI also uses Node 24). `package.json`
