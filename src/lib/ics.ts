@@ -115,6 +115,11 @@ function reminderToAlarm(reminder: Reminder, itemTitle: string, itemStart: strin
     } else {
       trigger = 'PT0M';
     }
+  } else if (typeof reminder.absolute === 'number') {
+    // One-off absolute epoch ms: emit an absolute UTC DATE-TIME trigger, the
+    // same form as `timeOfDay` above. Precedence: offsetMinutes, then
+    // timeOfDay, then absolute — the first field present wins.
+    trigger = `;VALUE=DATE-TIME:${stamp(new Date(reminder.absolute))}`;
   }
   if (!trigger) return [];
   // `trigger` may carry a `;VALUE=...` parameter, which belongs before the colon.
