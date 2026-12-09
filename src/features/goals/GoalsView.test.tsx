@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { GoalsView } from './GoalsView';
@@ -14,8 +14,8 @@ declare global {
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-function goal(title: string, current: number, target: number): GoalItem {
-  const item = createItem({ kind: 'goal', title });
+function goal(title: string, current: number, target: number, dueAt?: string | null): GoalItem {
+  const item = createItem({ kind: 'goal', title, dueAt: dueAt ?? null });
   if (item.kind !== 'goal') throw new Error('expected a goal');
   item.data = { metric: { type: 'numeric', current, target }, horizon: 'month' };
   return item;
@@ -57,6 +57,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   document.body.innerHTML = '';
 });
 
@@ -167,6 +168,28 @@ describe('GoalsView numeric quick-log (#172)', () => {
     }
     expect((await db.items.get(seed.id))?.history).toHaveLength(0);
     expect(useUiStore.getState().toasts).toEqual([]);
+    await mounted.unmount();
+  });
+});
+
+describe('GoalsView deadline countdown (#175)', () => {
+  it('shows Xd left / Due today / Xd overdue from dueAt, nothing without', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 0, 15, 12));
+    await db.items.bulkPut([
+      goal('Exam', 0, 10, '2026-01-27'),
+      goal('Today goal', 0, 10, '2026-01-15T09:00'),
+      goal('Late goal', 0, 10, '2026-01-12'),
+      goal('No date goal', 0, 10),
+    ]);
+    const mounted = await mount(<GoalsView />);
+    await waitForText(mounted.host, '12d left');
+    expect(mounted.host.textContent).toContain('Due today');
+    expect(mounted.host.textContent).toContain('3d overdue');
+    const badges = [...mounted.host.querySelectorAll('span')].map((s) => s.textContent);
+    expect(badges.filter((t) => t?.endsWith('d left'))).toHaveLength(1);
+    expect(badges.filter((t) => t === 'Due today')).toHaveLength(1);
+    expect(badges.filter((t) => t?.endsWith('d overdue'))).toHaveLength(1);
     await mounted.unmount();
   });
 });

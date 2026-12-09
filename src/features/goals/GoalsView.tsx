@@ -15,6 +15,7 @@ import {
   toggleDone,
 } from '@/domain/itemActions';
 import { HORIZON_LABELS } from '@/lib/labels';
+import { dueCountdown } from '@/lib/date';
 import { Checkbox } from '@/components/ui/Form';
 import { cn } from '@/lib/cn';
 import type { GoalItem, Item } from '@/types';
@@ -108,6 +109,7 @@ export function GoalsView() {
             const children = childrenByGoal.get(goal.id) ?? [];
             const progress = goalProgress(goal, children);
             const pct = Math.min(100, Math.max(0, progress.percent));
+            const countdown = dueCountdown(goal.dueAt);
             return (
               <div key={goal.id} className="card flex flex-col gap-3 p-4">
                 <div className="flex items-start gap-3">
@@ -129,6 +131,19 @@ export function GoalsView() {
                     </button>
                     <div className="mt-1 flex flex-wrap items-center gap-1.5">
                       <Badge tone="accent">{HORIZON_LABELS[goal.data.horizon]}</Badge>
+                      {countdown && (
+                        <Badge
+                          tone={
+                            countdown.days < 0
+                              ? 'danger'
+                              : countdown.days === 0
+                                ? 'warning'
+                                : 'muted'
+                          }
+                        >
+                          {countdown.label}
+                        </Badge>
+                      )}
                       <span className="text-xs text-muted">{progress.label}</span>
                     </div>
                     {goal.data.why && (
