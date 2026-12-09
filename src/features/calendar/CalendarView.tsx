@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
   addDays,
   addMonths,
@@ -77,6 +77,11 @@ export function CalendarView() {
     void settingsRepo.merge<AppSettings>('app', patch, DEFAULT_SETTINGS).catch(() => undefined);
   };
   const [expandedDay, setExpandedDay] = useState<string | null>(null);
+  const [jumpValue, setJumpValue] = useState(() => formatISODate(new Date()));
+
+  useEffect(() => {
+    setJumpValue(formatISODate(currentDate));
+  }, [currentDate]);
 
   const interval = useMemo(() => {
     switch (mode) {
@@ -135,6 +140,16 @@ export function CalendarView() {
     persistCalendar({ calendarMode: mode, calendarAnchor: formatISODate(now) });
   };
 
+  const jumpToDate = (event: ChangeEvent<HTMLInputElement>) => {
+    const value = event.target.value;
+    setJumpValue(value);
+    const parsed = parseLocalDate(value);
+    if (!parsed || formatISODate(parsed) !== value) return;
+    currentDateRef.current = parsed;
+    setCurrentDate(parsed);
+    persistCalendar({ calendarMode: mode, calendarAnchor: formatISODate(parsed) });
+  };
+
   const title = useMemo(() => {
     if (mode === 'day') return formatDisplayDate(currentDate, 'EEEE, MMM d, yyyy');
     if (mode === 'week') {
@@ -169,6 +184,19 @@ export function CalendarView() {
             </Button>
           </div>
           <h2 className="min-w-[10rem] text-base font-semibold text-fg">{title}</h2>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <label htmlFor="calendar-jump-to-date" className="text-xs font-medium text-muted">
+            Jump to date
+          </label>
+          <input
+            id="calendar-jump-to-date"
+            type="date"
+            className="input w-36"
+            value={jumpValue}
+            onChange={jumpToDate}
+          />
         </div>
 
         <div className="flex rounded-lg border border-border p-0.5">

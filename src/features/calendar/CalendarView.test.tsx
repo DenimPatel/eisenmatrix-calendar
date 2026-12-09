@@ -517,3 +517,53 @@ describe('CalendarView persisted view', () => {
     await unmount(mounted);
   });
 });
+
+describe('CalendarView jump to date', () => {
+  beforeEach(async () => {
+    await itemRepo.replaceAll([]);
+  });
+
+  function jumpInput(host: HTMLElement): HTMLInputElement {
+    const label = Array.from(host.querySelectorAll('label')).find(
+      (el) => el.textContent?.trim() === 'Jump to date',
+    );
+    expect(label).toBeDefined();
+    const input = host.querySelector<HTMLInputElement>('input[type="date"]');
+    expect(input).not.toBeNull();
+    expect(input!.id).toBe(label!.htmlFor);
+    expect(input!.id).not.toBe('');
+    return input!;
+  }
+
+  async function setJumpValue(input: HTMLInputElement, value: string): Promise<void> {
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setValue.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+
+  it('anchors January 2027 from a labelled 2027-01-15 jump in Month mode', async () => {
+    const mounted = await mountCalendar(1);
+    await setJumpValue(jumpInput(mounted.host), '2027-01-15');
+    expect(mounted.host.querySelector('h2')?.textContent).toBe('January 2027');
+    await waitForPersisted((s) => s.calendarMode === 'month' && s.calendarAnchor === '2027-01-15');
+    await unmount(mounted);
+  });
+
+  it('leaves the view unchanged for cleared or invalid input', async () => {
+    const mounted = await mountCalendar(1);
+    const input = jumpInput(mounted.host);
+    const title = mounted.host.querySelector('h2')?.textContent;
+    const firstDay = firstDayKey(mounted.host);
+
+    await setJumpValue(input, '');
+    expect(mounted.host.querySelector('h2')?.textContent).toBe(title);
+    expect(firstDayKey(mounted.host)).toBe(firstDay);
+
+    await setJumpValue(input, '2027-13-45');
+    expect(mounted.host.querySelector('h2')?.textContent).toBe(title);
+    expect(firstDayKey(mounted.host)).toBe(firstDay);
+    await unmount(mounted);
+  });
+});
