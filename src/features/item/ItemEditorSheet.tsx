@@ -51,7 +51,13 @@ function seedDraft(item: Item, occKey: string | null): Item {
   if (!item.recurrence || !occKey) return draft;
   const day = parseLocalDate(occKey);
   if (!day) return draft;
-  const occurrence = expandOccurrences(item, day, day).find((occ) => occ.occKey === occKey);
+  // A moved occurrence is only in window on its effective day, so widen the lookup
+  // to cover both the candidate day and the override start day.
+  const overrideStart = item.recurrence.overrides?.[occKey]?.start;
+  const overrideDay = overrideStart ? parseLocalDate(dateKeyOf(overrideStart)) : null;
+  const from = overrideDay && overrideDay < day ? overrideDay : day;
+  const to = overrideDay && overrideDay > day ? overrideDay : day;
+  const occurrence = expandOccurrences(item, from, to).find((occ) => occ.occKey === occKey);
   if (!occurrence) return draft;
   draft.start = occurrence.start;
   draft.end = occurrence.end;

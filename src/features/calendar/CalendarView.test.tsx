@@ -152,6 +152,33 @@ async function waitForOccurrences(host: HTMLElement, titles: string[]): Promise<
   throw new Error('calendar did not render the seeded items');
 }
 
+function pressedModes(host: HTMLElement): string[] {
+  return ['day', 'week', 'month', 'year'].filter((m) => {
+    const button = Array.from(host.querySelectorAll('button')).find((el) => el.textContent === m);
+    expect(button, `mode button "${m}"`).toBeDefined();
+    expect(button!.getAttribute('aria-pressed')).not.toBeNull();
+    return button!.getAttribute('aria-pressed') === 'true';
+  });
+}
+
+describe('CalendarView mode buttons', () => {
+  it('exposes exactly one pressed mode button and updates it on switch', async () => {
+    const mounted = await mountCalendar(1);
+    expect(pressedModes(mounted.host)).toEqual(['month']);
+
+    await switchMode(mounted.host, 'week');
+    expect(pressedModes(mounted.host)).toEqual(['week']);
+
+    await switchMode(mounted.host, 'year');
+    expect(pressedModes(mounted.host)).toEqual(['year']);
+
+    await switchMode(mounted.host, 'day');
+    expect(pressedModes(mounted.host)).toEqual(['day']);
+
+    await unmount(mounted);
+  });
+});
+
 describe('CalendarView heading', () => {
   it('renders exactly one level-1 heading named Calendar before any h2/h3', async () => {
     const mounted = await mountCalendar(1);
@@ -272,6 +299,45 @@ describe('CalendarView overflow affordance', () => {
 
     expect(moreControl(mounted.host)).toBeUndefined();
     expect(visibleTitles(mounted.host, titles)).toHaveLength(5);
+    await unmount(mounted);
+  });
+});
+
+function dayCell(host: HTMLElement, key: string): HTMLElement {
+  const add = host.querySelector<HTMLElement>(`[aria-label="Add item on ${key}"]`);
+  expect(add, `day cell "${key}"`).not.toBeNull();
+  return add!.parentElement!.parentElement!;
+}
+
+describe('CalendarView moved occurrence bucketing', () => {
+  beforeEach(async () => {
+    await itemRepo.replaceAll([]);
+  });
+
+  it('buckets a moved occurrence on its destination day only', async () => {
+    const now = new Date();
+    const candidateKey = formatISODate(new Date(now.getFullYear(), now.getMonth(), 20));
+    const destKey = formatISODate(new Date(now.getFullYear(), now.getMonth(), 15));
+    const item = createItem({
+      kind: 'task',
+      title: 'Series',
+      start: candidateKey,
+      allDay: true,
+    });
+    item.recurrence = {
+      freq: 'daily',
+      interval: 1,
+      weekStartsOn: 1,
+      exceptions: [],
+      overrides: { [candidateKey]: { start: destKey, title: 'Moved occurrence' } },
+    };
+    await itemRepo.replaceAll([item]);
+
+    const mounted = await mountCalendar(1);
+    await waitForOccurrences(mounted.host, ['Moved occurrence']);
+
+    expect(dayCell(mounted.host, destKey).textContent).toContain('Moved occurrence');
+    expect(dayCell(mounted.host, candidateKey).textContent).not.toContain('Moved occurrence');
     await unmount(mounted);
   });
 });

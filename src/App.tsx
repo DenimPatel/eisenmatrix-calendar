@@ -20,7 +20,8 @@ import {
   runNotificationGateMigration,
   type NotificationGateResult,
 } from '@/db/migrations/notificationGate';
-import { ensureDbOpen } from '@/db/repository';
+import { ensureDbOpen, settingsRepo } from '@/db/repository';
+import { ensurePersistentStorage } from '@/lib/storage';
 import {
   DATABASE_UNAVAILABLE_MESSAGE,
   OFFLINE_UNAVAILABLE_MESSAGE,
@@ -61,6 +62,7 @@ const SettingsView = lazyRoute(() =>
 export interface BootEffects {
   legacy: Promise<MigrationResult>;
   notificationGate: Promise<NotificationGateResult>;
+  storagePersistence: Promise<boolean>;
 }
 
 /**
@@ -115,7 +117,9 @@ export default function App({ onBootEffects }: AppProps = {}) {
     void notificationGate.catch((error: unknown) => {
       reportBootFailure('Notification settings could not be restored.', error);
     });
-    onBootEffectsRef.current?.({ legacy, notificationGate });
+    // Ask once for persistent storage; a decline is recorded for the Settings warning.
+    const storagePersistence = ensurePersistentStorage(settingsRepo);
+    onBootEffectsRef.current?.({ legacy, notificationGate, storagePersistence });
     try {
       setupPWA();
     } catch (error) {

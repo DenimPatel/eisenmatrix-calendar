@@ -2,10 +2,12 @@
 import { cleanupOutdatedCaches, precacheAndRoute } from 'workbox-precaching';
 import { handleNotificationClick } from './notificationClick';
 
-declare const self: ServiceWorkerGlobalScope;
+declare const self: ServiceWorkerGlobalScope & {
+  __WB_MANIFEST?: Parameters<typeof precacheAndRoute>[0];
+};
 
 cleanupOutdatedCaches();
-precacheAndRoute((self as unknown as { __WB_MANIFEST: unknown[] }).__WB_MANIFEST || []);
+precacheAndRoute(self.__WB_MANIFEST || []);
 
 self.addEventListener('install', () => {
   // Wait for an explicit SKIP_WAITING message so the app can prompt the user.

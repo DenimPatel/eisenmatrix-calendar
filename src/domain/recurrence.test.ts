@@ -298,11 +298,17 @@ describe('occurrence ranges', () => {
     const item = allDaySeries();
     item.recurrence!.overrides = { '2026-07-20': { start: '2026-07-15' } };
 
-    const occ = only(item, '2026-07-20');
-    expect(occ.start).toBe('2026-07-15');
-    expect(occ.end).toBe('2026-07-15');
-    expect(parseLocalDate(occ.end!)!.getTime()).toBeGreaterThanOrEqual(
-      parseLocalDate(occ.start)!.getTime(),
+    // A wide window: the moved occurrence is no longer found on its candidate day.
+    const occ = expandOccurrences(
+      item,
+      new Date('2026-07-13T00:00:00'),
+      new Date('2026-07-20T23:59:59'),
+    ).find((o) => o.occKey === '2026-07-20');
+    expect(occ).toBeDefined();
+    expect(occ!.start).toBe('2026-07-15');
+    expect(occ!.end).toBe('2026-07-15');
+    expect(parseLocalDate(occ!.end!)!.getTime()).toBeGreaterThanOrEqual(
+      parseLocalDate(occ!.start!)!.getTime(),
     );
   });
 
@@ -398,6 +404,52 @@ describe('occurrence ranges', () => {
         parseLocalDate(occ.start)!.getTime(),
       );
     }
+  });
+});
+
+describe('moved occurrence destination-day window', () => {
+  function expandOn(item: Item, day: string) {
+    const d = new Date(`${day}T00:00:00`);
+    return expandOccurrences(item, d, d);
+  }
+
+  it('finds an occurrence moved earlier on its destination day, not its candidate day', () => {
+    const item = makeItem('2026-07-13', {
+      freq: 'daily',
+      overrides: { '2026-07-20': { start: '2026-07-15' } },
+    });
+
+    const dest = expandOn(item, '2026-07-15').find((o) => o.occKey === '2026-07-20');
+    expect(dest).toBeDefined();
+    expect(dest!.occKey).toBe('2026-07-20');
+    expect(dest!.start).toBe('2026-07-15');
+    expect(expandOn(item, '2026-07-20').map((o) => o.occKey)).not.toContain('2026-07-20');
+    expect(expandOn(item, '2026-07-20')).toEqual([]);
+  });
+
+  it('finds an occurrence moved later on its destination day, not its candidate day', () => {
+    const item = makeItem('2026-07-13', {
+      freq: 'daily',
+      overrides: { '2026-07-15': { start: '2026-07-20' } },
+    });
+
+    const dest = expandOn(item, '2026-07-20').find((o) => o.occKey === '2026-07-15');
+    expect(dest).toBeDefined();
+    expect(dest!.occKey).toBe('2026-07-15');
+    expect(dest!.start).toBe('2026-07-20');
+    expect(expandOn(item, '2026-07-15').map((o) => o.occKey)).not.toContain('2026-07-15');
+    expect(expandOn(item, '2026-07-15')).toEqual([]);
+  });
+
+  it('keeps a skipped occurrence skipped even with a stale override start', () => {
+    const item = makeItem('2026-07-13', {
+      freq: 'daily',
+      exceptions: ['2026-07-20'],
+      overrides: { '2026-07-20': { start: '2026-07-15' } },
+    });
+
+    expect(expandOn(item, '2026-07-15').map((o) => o.occKey)).not.toContain('2026-07-20');
+    expect(keys(item, '2026-07-13', '2026-07-21')).not.toContain('2026-07-20');
   });
 });
 

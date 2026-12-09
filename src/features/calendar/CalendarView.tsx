@@ -4,6 +4,7 @@ import {
   addMonths,
   addWeeks,
   addYears,
+  dateKeyOf,
   eachDayOfInterval,
   endOfMonthDate,
   endOfWeek,
@@ -36,6 +37,11 @@ type CalendarMode = 'day' | 'week' | 'month' | 'year';
 
 const MONTH_CELL_LIMIT = 3;
 const YEAR_CARD_LIMIT = 5;
+
+/** Day an occurrence is shown on: its effective (override-adjusted) start, not its candidate key. */
+function bucketKeyOf(occ: Occurrence): string {
+  return dateKeyOf(occ.start) ?? occ.occKey;
+}
 
 export function CalendarView() {
   const items = useItems();
@@ -73,9 +79,10 @@ export function CalendarView() {
   const byDay = useMemo(() => {
     const map = new Map<string, Occurrence[]>();
     for (const occ of occurrences) {
-      const list = map.get(occ.occKey) ?? [];
+      const key = bucketKeyOf(occ);
+      const list = map.get(key) ?? [];
       list.push(occ);
-      map.set(occ.occKey, list);
+      map.set(key, list);
     }
     return map;
   }, [occurrences]);
@@ -137,6 +144,7 @@ export function CalendarView() {
             <button
               key={m}
               type="button"
+              aria-pressed={mode === m}
               onClick={() => setMode(m)}
               className={cn(
                 'rounded-md px-3 py-1 text-xs font-medium capitalize transition-colors',
@@ -312,13 +320,13 @@ function YearView({
     [currentDate],
   );
 
-  // One expansion over the whole year, bucketed by the occurrence's local month, replaces
-  // twelve per-month expansions. Bucketing by `occKey` matches the old per-month window
-  // exactly: `expandOccurrences` counts `count`/`until` from the series start either way.
+  // One expansion over the whole year, bucketed by the occurrence's effective local month,
+  // replaces twelve per-month expansions. `expandOccurrences` counts `count`/`until` from
+  // the series start either way, and window membership already follows the effective start.
   const byMonth = useMemo(() => {
     const buckets: Occurrence[][] = Array.from({ length: 12 }, () => []);
     for (const occ of occurrences) {
-      const index = Number(occ.occKey.slice(5, 7)) - 1;
+      const index = Number(bucketKeyOf(occ).slice(5, 7)) - 1;
       if (index >= 0 && index < 12) buckets[index].push(occ);
     }
     return buckets;
@@ -360,7 +368,7 @@ function YearMonthCard({
             className="block w-full truncate py-1 text-left text-xs text-muted hover:text-accent"
           >
             <span className="mr-1 font-mono text-[10px]">
-              {parseLocalDate(occ.occKey)?.getDate()}
+              {parseLocalDate(bucketKeyOf(occ))?.getDate()}
             </span>
             {occ.title}
           </button>

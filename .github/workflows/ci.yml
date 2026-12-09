@@ -34,7 +34,10 @@ jobs:
         run: npm audit --audit-level=critical
 
       - name: Typecheck
-        run: npm run typecheck
+        run: npx tsc --version && npm run typecheck
+
+      - name: Typecheck service worker
+        run: npm run typecheck:sw
 
       - name: Lint
         run: npm run lint
