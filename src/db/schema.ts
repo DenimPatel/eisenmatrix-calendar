@@ -1,5 +1,5 @@
 import Dexie, { type Table } from 'dexie';
-import type { Item, List } from '@/types';
+import { MAX_HISTORY, type Item, type List } from '@/types';
 
 export interface SettingRow {
   key: string;
@@ -75,6 +75,15 @@ export class EisenMatrixDB extends Dexie {
 
     this.version(4).stores({
       reminderFailures: '++id, &[itemId+dedupeKey], attemptedAt',
+    });
+
+    this.version(5).upgrade(async (tx) => {
+      const items = tx.table<Item, string>('items');
+      const rows = await items.toArray();
+      const trimmed = rows
+        .filter((item) => Array.isArray(item.history) && item.history.length > MAX_HISTORY)
+        .map((item) => ({ ...item, history: item.history.slice(-MAX_HISTORY) }));
+      if (trimmed.length > 0) await items.bulkPut(trimmed);
     });
   }
 }

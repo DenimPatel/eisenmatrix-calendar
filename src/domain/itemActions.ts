@@ -10,13 +10,14 @@ import {
 } from './recurrence';
 import { pruneExpiredAbsolute } from './reminders';
 import { habitStreak } from './stats';
-import type {
-  HistoryEntry,
-  Item,
-  ItemStatus,
-  OccurrenceState,
-  Priority,
-  RecurrenceRule,
+import {
+  MAX_HISTORY,
+  type HistoryEntry,
+  type Item,
+  type ItemStatus,
+  type OccurrenceState,
+  type Priority,
+  type RecurrenceRule,
 } from '@/types';
 
 function pushUndo(label: string, run: () => Promise<void> | void): string {
@@ -68,6 +69,11 @@ function buildHistory(existing: Item, patch: ItemPatch): HistoryEntry[] {
   return entries;
 }
 
+/** Append history entries, keeping only the newest `MAX_HISTORY`. */
+function appendHistory(existing: Item, patch: ItemPatch): HistoryEntry[] {
+  return [...existing.history, ...buildHistory(existing, patch)].slice(-MAX_HISTORY);
+}
+
 export async function createItemPersisted(item: Item): Promise<Item> {
   await itemRepo.create(item);
   pushUndo(`Create “${item.title}”`, async () => {
@@ -93,7 +99,7 @@ export async function saveItem(item: Item, options?: { silent?: boolean }): Prom
     // concurrent edit cannot make this save append history or restore a stale snapshot.
     const result = await itemRepo.updateAtomic(item.id, (stored) => ({
       ...patch,
-      history: [...stored.history, ...buildHistory(stored, patch)],
+      history: appendHistory(stored, patch),
     }));
     if (result) {
       pushUndo(`Edit “${item.title}”`, async () => {
@@ -102,7 +108,11 @@ export async function saveItem(item: Item, options?: { silent?: boolean }): Prom
     }
   } else {
     const descendants = await itemRepo.collectDescendants(item.id);
-    await itemRepo.create({ ...item, updatedAt: Date.now() });
+    await itemRepo.create({
+      ...item,
+      history: Array.isArray(item.history) ? item.history.slice(-MAX_HISTORY) : [],
+      updatedAt: Date.now(),
+    });
     pushUndo(`Create “${item.title}”`, async () => {
       await itemRepo.removeMany([item.id, ...descendants.map((child) => child.id)]);
     });
@@ -121,7 +131,9 @@ export async function patchItem(
   const result = await itemRepo.updateAtomic(id, (existing) => {
     const next: ItemPatch = { ...patch };
     if (options?.trackHistory !== false) {
-      next.history = [...existing.history, ...buildHistory(existing, patch)];
+      next.history = appendHistory(existing, patch);
+    } else {
+      next.history = existing.history.slice(-MAX_HISTORY);
     }
     return next;
   });
@@ -143,7 +155,7 @@ async function patchItemAtomic(
   const result = await itemRepo.updateAtomic(id, (existing) => {
     const patch = build(existing);
     if (!patch) return null;
-    return { ...patch, history: [...existing.history, ...buildHistory(existing, patch)] };
+    return { ...patch, history: appendHistory(existing, patch) };
   });
   if (!result) return undefined;
   pushUndo(options?.undoLabel ?? `Change “${result.before.title}”`, async () => {
@@ -190,6 +202,84 @@ export async function archiveItem(item: Item): Promise<void> {
 export async function restoreItem(item: Item): Promise<void> {
   await patchItem(item.id, { archivedAt: null }, { silent: true, trackHistory: false });
   toast('Restored', 'success');
+}
+
+/**
+ * Apply one patch shape to many items under a single undo entry and one undo toast, so a
+ * bulk action is one reversible step (one Ctrl+Z restores every row) instead of N entries
+ * that evict each other from the capped undo stack. Each row is still written through
+ * `updateAtomic`, so history/streak derivations read the stored row. Rows the builder
+ * returns `null` for (already matching) are skipped; if none change, nothing is pushed.
+ */
+async function patchItemsGrouped(
+  items: Item[],
+  build: (existing: Item) => ItemPatch | null,
+  options: {
+    label: (count: number) => string;
+    toast: (count: number) => string;
+    trackHistory?: boolean;
+  },
+): Promise<void> {
+  const unique = [...new Map(items.map((i) => [i.id, i])).values()];
+  const befores: Item[] = [];
+  for (const item of unique) {
+    const result = await itemRepo.updateAtomic(item.id, (existing) => {
+      const patch = build(existing);
+      if (!patch) return null;
+      const history =
+        options.trackHistory === false
+          ? existing.history.slice(-MAX_HISTORY)
+          : appendHistory(existing, patch);
+      return { ...patch, history };
+    });
+    if (result) befores.push(result.before);
+  }
+  if (!befores.length) return;
+  const undoId = pushUndo(options.label(befores.length), async () => {
+    await itemRepo.createMany(befores);
+  });
+  toastWithUndo(options.toast(befores.length), undoId);
+}
+
+export async function completeItems(items: Item[]): Promise<void> {
+  const timestamp = Date.now();
+  await patchItemsGrouped(
+    items,
+    (existing) => {
+      const completedAt = existing.completedAt ?? timestamp;
+      if (existing.status === 'done' && existing.completedAt === completedAt) return null;
+      const patch: ItemPatch = { status: 'done', completedAt };
+      const derived = streakPatch({ ...existing, status: 'done', completedAt });
+      if (derived) Object.assign(patch, derived);
+      return patch;
+    },
+    { label: (n) => `Complete ${n} items`, toast: (n) => `Completed ${n} items` },
+  );
+}
+
+export async function archiveItems(items: Item[]): Promise<void> {
+  const timestamp = Date.now();
+  await patchItemsGrouped(items, (e) => (e.archivedAt ? null : { archivedAt: timestamp }), {
+    label: (n) => `Archive ${n} items`,
+    toast: (n) => `Archived ${n} items`,
+    trackHistory: false,
+  });
+}
+
+export async function restoreItems(items: Item[]): Promise<void> {
+  await patchItemsGrouped(items, (e) => (e.archivedAt ? { archivedAt: null } : null), {
+    label: (n) => `Restore ${n} items`,
+    toast: (n) => `Restored ${n} items`,
+    trackHistory: false,
+  });
+}
+
+export async function moveItems(items: Item[], listId: string | null): Promise<void> {
+  await patchItemsGrouped(items, (e) => (e.listId === listId ? null : { listId }), {
+    label: (n) => `Move ${n} items`,
+    toast: (n) => `Moved ${n} items`,
+    trackHistory: false,
+  });
 }
 
 /** The occurrence state a status write produces, or `null` when nothing changes. */

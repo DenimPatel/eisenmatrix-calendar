@@ -3,3 +3,6 @@ contact_links:
   - name: Discussions
     url: https://github.com/DenimPatel/eisenmatrix-calendar/discussions
     about: Questions and ideas that are not bug reports or feature requests
+  - name: Code of Conduct
+    url: https://github.com/DenimPatel/eisenmatrix-calendar/blob/main/CODE_OF_CONDUCT.md
+    about: Our community standards and how to report unacceptable behavior

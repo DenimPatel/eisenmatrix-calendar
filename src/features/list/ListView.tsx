@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -17,7 +17,13 @@ import { Badge } from '@/components/ui/Badge';
 import { Checkbox, Select } from '@/components/ui/Form';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { createItem } from '@/domain/itemFactory';
-import { archiveItem, deleteItems, patchItem, restoreItem, setStatus } from '@/domain/itemActions';
+import {
+  archiveItems,
+  completeItems,
+  deleteItems,
+  moveItems,
+  restoreItems,
+} from '@/domain/itemActions';
 import { listRepo } from '@/db/repository';
 import { newId } from '@/lib/id';
 import { quadrantOf, priorityScore } from '@/domain/eisenhower';
@@ -97,20 +103,26 @@ export function ListView() {
     });
   };
 
-  const selectedItems = items.filter((i) => selection.has(i.id));
+  // Any filter change (list, search, kind/status/tags, archived view) drops the selection,
+  // so the bulk bar can never act on items hidden by the current filters.
+  useEffect(() => {
+    setSelection(new Set());
+  }, [activeListId, filters.search, filters.kinds, filters.statuses, filters.tags, showArchived]);
+
+  const selectedItems = filtered.filter((i) => selection.has(i.id));
 
   const bulkComplete = async () => {
-    for (const item of selectedItems) await setStatus(item, 'done');
+    await completeItems(selectedItems);
     setSelection(new Set());
   };
 
   const bulkArchive = async () => {
-    for (const item of selectedItems) await archiveItem(item);
+    await archiveItems(selectedItems);
     setSelection(new Set());
   };
 
   const bulkRestore = async () => {
-    for (const item of selectedItems) await restoreItem(item);
+    await restoreItems(selectedItems);
     setSelection(new Set());
   };
 
@@ -120,9 +132,7 @@ export function ListView() {
   };
 
   const bulkMove = async (listId: string | null) => {
-    for (const item of selectedItems) {
-      await patchItem(item.id, { listId }, { silent: true, trackHistory: false });
-    }
+    await moveItems(selectedItems, listId);
     setSelection(new Set());
   };
 
@@ -267,9 +277,9 @@ export function ListView() {
           </Button>
         </div>
 
-        {selection.size > 0 && (
+        {selectedItems.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 border-b border-border bg-accent-soft px-3 py-2 text-sm">
-            <span className="font-medium text-accent">{selection.size} selected</span>
+            <span className="font-medium text-accent">{selectedItems.length} selected</span>
             <Button variant="ghost" size="sm" onClick={() => void bulkComplete()}>
               <CheckCircle2 size={14} /> Complete
             </Button>

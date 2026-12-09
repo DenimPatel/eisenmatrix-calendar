@@ -135,6 +135,35 @@ function confirmation(host: HTMLElement): HTMLElement {
   return dialog as HTMLElement;
 }
 
+async function tick() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 40));
+  });
+}
+
+/** Escape must target the focused element inside the sheet (focus-trap note in AGENTS.md). */
+async function pressEscapeInSheet(host: HTMLElement) {
+  const target =
+    document.activeElement && host.contains(document.activeElement)
+      ? document.activeElement
+      : host.querySelector('input.input')!;
+  await act(async () => {
+    target.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 40));
+  });
+}
+
+async function clickBackdrop(host: HTMLElement) {
+  const backdrop = host.querySelector<HTMLElement>('div.fixed')!;
+  expect(backdrop).not.toBeNull();
+  await act(async () => {
+    backdrop.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    await new Promise((resolve) => setTimeout(resolve, 40));
+  });
+}
+
 /** Every occurrence key the series expands to inside a wide window. */
 function expandedKeys(item: Item): string[] {
   return expandOccurrences(
@@ -685,6 +714,131 @@ describe('ItemEditorSheet', () => {
   });
 });
 
+describe('ItemEditorSheet discard confirmation', () => {
+  it('prompts on Escape when dirty, Keep editing restores focus to the edited field, Discard via Cancel closes unsaved', async () => {
+    const item = createItem({ kind: 'task', title: 'Buy milk' });
+    await itemRepo.create(item);
+    useUiStore.getState().openEditor(item);
+    const mounted = await mountEditor();
+    const title = mounted.host.querySelector<HTMLInputElement>('input.input')!;
+    await editInput(title, 'Buy oat milk');
+    title.focus();
+    expect(document.activeElement).toBe(title);
+
+    await pressEscapeInSheet(mounted.host);
+    const dialog = confirmation(mounted.host);
+    expect(dialog.textContent).toContain('Discard unsaved changes?');
+    expect(useUiStore.getState().editor.open).toBe(true);
+
+    await clickButton(dialog, 'Keep editing');
+    expect(useUiStore.getState().editor.open).toBe(true);
+    expect(mounted.host.querySelector<HTMLInputElement>('input.input')!.value).toBe('Buy oat milk');
+    expect(document.activeElement).toBe(mounted.host.querySelector('input.input'));
+
+    await clickButton(mounted.host, 'Cancel');
+    await clickButton(confirmation(mounted.host), 'Discard changes');
+    expect(useUiStore.getState().editor.open).toBe(false);
+    expect((await itemRepo.get(item.id))!.title).toBe('Buy milk');
+
+    await mounted.unmount();
+  });
+
+  it.each(['backdrop', 'x'] as const)(
+    'prompts before discarding a dirty draft closed via the %s',
+    async (path) => {
+      const item = createItem({ kind: 'task', title: 'Original' });
+      await itemRepo.create(item);
+      useUiStore.getState().openEditor(item);
+      const mounted = await mountEditor();
+      await editInput(mounted.host.querySelector('input.input')!, 'Changed');
+
+      if (path === 'backdrop') await clickBackdrop(mounted.host);
+      else
+        await act(async () => {
+          mounted.host
+            .querySelector<HTMLButtonElement>('button[aria-label="Close panel"]')!
+            .click();
+          await new Promise((resolve) => setTimeout(resolve, 40));
+        });
+
+      expect(confirmation(mounted.host).textContent).toContain('Discard unsaved changes?');
+      expect(useUiStore.getState().editor.open).toBe(true);
+      await clickButton(mounted.host, 'Discard changes');
+      expect(useUiStore.getState().editor.open).toBe(false);
+      expect((await itemRepo.get(item.id))!.title).toBe('Original');
+
+      await mounted.unmount();
+    },
+  );
+
+  it('closes a pristine editor immediately via Cancel and via Escape with no prompt', async () => {
+    const item = createItem({ kind: 'task', title: 'Pristine' });
+    await itemRepo.create(item);
+    useUiStore.getState().openEditor(item);
+    const mounted = await mountEditor();
+    await clickButton(mounted.host, 'Cancel');
+    expect(useUiStore.getState().editor.open).toBe(false);
+    expect(mounted.host.querySelector('[role="alertdialog"]')).toBeNull();
+
+    // Untouched recurring occurrence: no false prompt against the occurrence seed.
+    useUiStore.getState().openEditor(recurringItem(), '2026-07-20');
+    await tick();
+    expect(mounted.host.querySelector('input.input')).not.toBeNull();
+    await pressEscapeInSheet(mounted.host);
+    expect(useUiStore.getState().editor.open).toBe(false);
+    expect(mounted.host.querySelector('[role="alertdialog"]')).toBeNull();
+
+    await mounted.unmount();
+  });
+
+  it('prompts for a dirty occurrence-scoped draft and discard writes nothing', async () => {
+    const item = recurringItem();
+    await itemRepo.create(item);
+    useUiStore.getState().openEditor(item, '2026-07-20');
+    const mounted = await mountEditor();
+    await editInput(mounted.host.querySelector('input.input')!, 'Standup (retro)');
+
+    await clickButton(mounted.host, 'Cancel');
+    expect(confirmation(mounted.host).textContent).toContain('Discard unsaved changes?');
+    await clickButton(mounted.host, 'Discard changes');
+
+    expect(useUiStore.getState().editor.open).toBe(false);
+    const saved = (await itemRepo.get(item.id))!;
+    expect(saved.title).toBe('Standup');
+    expect(saved.recurrence?.overrides).toEqual({});
+
+    await mounted.unmount();
+  });
+
+  it('returns focus to the opener after a confirmed discard, or body when it is gone', async () => {
+    const opener = document.createElement('button');
+    opener.type = 'button';
+    document.body.appendChild(opener);
+    opener.focus();
+    const item = createItem({ kind: 'task', title: 'Buy milk' });
+    await itemRepo.create(item);
+    useUiStore.getState().openEditor(item);
+    const mounted = await mountEditor();
+
+    await editInput(mounted.host.querySelector('input.input')!, 'Changed');
+    await clickButton(mounted.host, 'Cancel');
+    await clickButton(mounted.host, 'Discard changes');
+    expect(document.activeElement).toBe(opener);
+
+    opener.focus();
+    useUiStore.getState().openEditor(item);
+    await tick();
+    await editInput(mounted.host.querySelector('input.input')!, 'Changed again');
+    opener.remove();
+    await clickButton(mounted.host, 'Cancel');
+    await clickButton(mounted.host, 'Discard changes');
+    expect(useUiStore.getState().editor.open).toBe(false);
+    expect(document.activeElement).toBe(document.body);
+
+    await mounted.unmount();
+  });
+});
+
 /** Widths narrower than `w-32` clip the native `12:00 AM` value plus its clock affordance. */
 function hasTooNarrowTimeWidth(input: HTMLInputElement): boolean {
   return [...input.className.matchAll(/\bw-(\d+)\b/g)].some((match) => Number(match[1]) < 32);
@@ -725,6 +879,144 @@ describe('ItemEditorSheet time inputs', () => {
     const inputs = [...mounted.host.querySelectorAll<HTMLInputElement>('input[type="time"]')];
     expect(inputs.length).toBeGreaterThan(0);
     for (const input of inputs) expect(hasTooNarrowTimeWidth(input)).toBe(false);
+
+    await mounted.unmount();
+  });
+});
+
+describe('ItemEditorSheet save validation and due preservation', () => {
+  function scheduledItem(dueAt: string): Item {
+    const item = createItem({
+      kind: 'task',
+      title: 'Plan',
+      start: '2026-07-20T09:00',
+      end: '2026-07-20T10:00',
+      allDay: false,
+    });
+    item.dueAt = dueAt;
+    return item;
+  }
+
+  const endInput = (host: HTMLElement) =>
+    host.querySelectorAll<HTMLInputElement>('input[type="datetime-local"]')[1];
+
+  it('blocks save with a blank title inline error and persists nothing', async () => {
+    const item = scheduledItem('2026-07-20T09:00');
+    await itemRepo.create(item);
+    useUiStore.getState().openEditor(item);
+    const mounted = await mountEditor();
+
+    await editInput(mounted.host.querySelector('input.input')!, '   ');
+    await clickButton(mounted.host, 'Save');
+
+    expect(useUiStore.getState().editor.open).toBe(true);
+    expect(mounted.host.textContent).toContain('Title is required.');
+    expect(mounted.host.querySelector('input.input')!.getAttribute('aria-invalid')).toBe('true');
+    expect((await itemRepo.get(item.id))!.title).toBe('Plan');
+
+    await mounted.unmount();
+  });
+
+  it('blocks an inverted end on series save with an error on End, then saves once fixed', async () => {
+    const item = scheduledItem('2026-07-20T09:00');
+    await itemRepo.create(item);
+    useUiStore.getState().openEditor(item);
+    const mounted = await mountEditor();
+
+    await clickButton(mounted.host, 'Schedule');
+    await editInput(endInput(mounted.host), '2026-07-20T08:00');
+    await clickButton(mounted.host, 'Save');
+
+    expect(useUiStore.getState().editor.open).toBe(true);
+    expect(mounted.host.textContent).toContain('End must be on or after start.');
+    expect(endInput(mounted.host).getAttribute('aria-invalid')).toBe('true');
+    expect((await itemRepo.get(item.id))!.end).toBe('2026-07-20T10:00');
+
+    await editInput(endInput(mounted.host), '2026-07-20T11:00');
+    expect(mounted.host.textContent).not.toContain('End must be on or after start.');
+    await clickButton(mounted.host, 'Save');
+
+    expect(useUiStore.getState().editor.open).toBe(false);
+    expect((await itemRepo.get(item.id))!.end).toBe('2026-07-20T11:00');
+
+    await mounted.unmount();
+  });
+
+  it('blocks inverted ranges on the occurrence and future save paths too', async () => {
+    const item = recurringItem();
+    await itemRepo.create(item);
+    useUiStore.getState().openEditor(item, '2026-07-20');
+    const mounted = await mountEditor();
+
+    await clickButton(mounted.host, 'Schedule');
+    await editInput(endInput(mounted.host), '2026-07-20T08:00');
+    await clickButton(mounted.host, 'Save');
+
+    expect(useUiStore.getState().editor.open).toBe(true);
+    expect(mounted.host.textContent).toContain('End must be on or after start.');
+    expect((await itemRepo.get(item.id))!.recurrence?.overrides).toEqual({});
+
+    await clickButton(mounted.host, 'This and future');
+    await clickButton(mounted.host, 'Save');
+
+    expect(useUiStore.getState().editor.open).toBe(true);
+    expect(await itemRepo.all()).toHaveLength(1);
+    expect((await itemRepo.get(item.id))!.end).toBeNull();
+
+    await mounted.unmount();
+  });
+
+  it('leaves a distinct due date unchanged across an All day on/off round trip', async () => {
+    const item = scheduledItem('2026-07-21T09:00');
+    await itemRepo.create(item);
+    useUiStore.getState().openEditor(item);
+    const mounted = await mountEditor();
+
+    await clickButton(mounted.host, 'Schedule');
+    const allDay = mounted.host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    for (let i = 0; i < 2; i++) {
+      await act(async () => {
+        allDay.click();
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      });
+    }
+    await clickButton(mounted.host, 'Save');
+
+    expect((await itemRepo.get(item.id))!.dueAt).toBe('2026-07-21T09:00');
+
+    await mounted.unmount();
+  });
+
+  it('shifts a distinct due date by the same offset as a start-date edit', async () => {
+    const item = scheduledItem('2026-07-21T09:00');
+    await itemRepo.create(item);
+    useUiStore.getState().openEditor(item);
+    const mounted = await mountEditor();
+
+    await clickButton(mounted.host, 'Schedule');
+    await editInput(mounted.host.querySelector('input[type="date"]')!, '2026-07-22');
+    await editInput(endInput(mounted.host), '2026-07-22T10:00');
+    await clickButton(mounted.host, 'Save');
+
+    const saved = (await itemRepo.get(item.id))!;
+    expect(saved.start).toBe('2026-07-22T09:00');
+    expect(saved.dueAt).toBe('2026-07-23T09:00');
+
+    await mounted.unmount();
+  });
+
+  it('moves due with the start only when due equalled the old start', async () => {
+    const item = scheduledItem('2026-07-20T09:00');
+    await itemRepo.create(item);
+    useUiStore.getState().openEditor(item);
+    const mounted = await mountEditor();
+
+    await clickButton(mounted.host, 'Schedule');
+    await editInput(mounted.host.querySelector('input[type="date"]')!, '2026-07-22');
+    await editInput(endInput(mounted.host), '2026-07-22T10:00');
+    await clickButton(mounted.host, 'Save');
+
+    expect((await itemRepo.get(item.id))!.dueAt).toBe('2026-07-22T09:00');
 
     await mounted.unmount();
   });

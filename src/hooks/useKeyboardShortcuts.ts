@@ -14,6 +14,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
 export function useKeyboardShortcuts() {
   const navigate = useNavigate();
   const overlayOpen = useUiStore(isOverlayOpen);
+  const editorOpen = useUiStore((s) => s.editor.open);
   const setCommandOpen = useUiStore((s) => s.setCommandOpen);
   const setQuickAddOpen = useUiStore((s) => s.setQuickAddOpen);
   const setShortcutsOpen = useUiStore((s) => s.setShortcutsOpen);
@@ -27,11 +28,16 @@ export function useKeyboardShortcuts() {
 
       if (meta && event.key.toLowerCase() === 'k') {
         event.preventDefault();
-        setCommandOpen(true);
+        if (!editorOpen) setCommandOpen(true);
         return;
       }
       if (meta && event.key.toLowerCase() === 'z') {
         if (isTypingTarget(event.target)) return;
+        // Undoing persisted items under an open draft would be overwritten by the next Save.
+        if (editorOpen) {
+          event.preventDefault();
+          return;
+        }
         event.preventDefault();
         void undo().then((did) => {
           if (did) pushToast({ message: 'Undone', tone: 'info' });
@@ -73,6 +79,7 @@ export function useKeyboardShortcuts() {
   }, [
     navigate,
     overlayOpen,
+    editorOpen,
     setCommandOpen,
     setQuickAddOpen,
     setShortcutsOpen,

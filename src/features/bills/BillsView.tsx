@@ -9,6 +9,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { sumRecordedPayments } from '@/domain/bills';
 import { createItem } from '@/domain/itemFactory';
 import { patchItem } from '@/domain/itemActions';
+import { nextOccurrence } from '@/domain/recurrence';
 import {
   addDays,
   endOfDay,
@@ -33,6 +34,9 @@ async function markBillPaid(item: Item, occKey: string) {
   );
 }
 
+/** How far back the Bills Overdue section looks for unpaid occurrences. */
+const OVERDUE_LOOKBACK_DAYS = 366;
+
 export function BillsView() {
   const items = useItems();
   const openEditor = useUiStore((s) => s.openEditor);
@@ -42,7 +46,34 @@ export function BillsView() {
   );
 
   const now = new Date();
-  const upcoming = useOccurrences(bills, startOfDay(now), addDays(endOfDay(now), 60));
+  const todayStart = startOfDay(now);
+  const upcoming = useOccurrences(bills, todayStart, addDays(endOfDay(now), 60));
+
+  // Unpaid occurrences before today (a year back, so last month's bills are
+  // findable here). The month totals below span only the current month, so
+  // cross-month overdue rows never enter them.
+  const pastOccurrences = useOccurrences(
+    bills,
+    addDays(todayStart, -OVERDUE_LOOKBACK_DAYS),
+    addDays(todayStart, -1),
+  );
+  const overdueBills = pastOccurrences.filter(
+    (occ): occ is Occurrence & { item: BillItem } =>
+      isKind('bill')(occ.item) &&
+      occ.status !== 'cancelled' &&
+      !occ.item.data.payments?.[occ.occKey],
+  );
+
+  // For each All bills card: the next upcoming occurrence when one exists,
+  // otherwise the most recent past occurrence, with its paid state.
+  const dueInfo = new Map<string, { occ: Occurrence; upcoming: boolean }>();
+  for (const occ of pastOccurrences) {
+    if (occ.item.kind === 'bill') dueInfo.set(occ.item.id, { occ, upcoming: false });
+  }
+  for (const bill of bills) {
+    const next = nextOccurrence(bill, todayStart);
+    if (next) dueInfo.set(bill.id, { occ: next, upcoming: true });
+  }
 
   const monthOccurrences = useOccurrences(bills, startOfMonth(now), endOfMonthDate(now));
   const billOccurrences = useMemo(
@@ -112,6 +143,45 @@ export function BillsView() {
         />
       ) : (
         <div className="space-y-4">
+          {overdueBills.length > 0 && (
+            <section className="card p-4">
+              <h2 className="mb-3 text-sm font-semibold text-fg">Overdue</h2>
+              <div className="space-y-2">
+                {overdueBills.map((occ) => (
+                  <div
+                    key={`${occ.item.id}-${occ.occKey}`}
+                    className="flex items-center gap-3 rounded-lg border border-border px-3 py-2"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => void markPaid(occ.item, occ.occKey)}
+                      aria-label="Mark paid"
+                      aria-pressed={false}
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border text-muted transition-colors hover:border-accent"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => openEditor(occ.item, occ.occKey)}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <div className="truncate text-sm font-medium text-fg">
+                        {occ.item.title || occ.item.data.payee || 'Bill'}
+                      </div>
+                      <div className="text-xs text-muted">
+                        {occ.occKey}
+                        {occ.item.data.autopay ? ' · autopay' : ''}
+                        {occ.item.data.account ? ` · ${occ.item.data.account}` : ''}
+                      </div>
+                    </button>
+                    <span className="text-sm font-semibold text-fg">
+                      {occ.item.data.currency} {occ.item.data.amount}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
           <section className="card p-4">
             <h2 className="mb-3 text-sm font-semibold text-fg">Upcoming (60 days)</h2>
             <div className="space-y-2">
@@ -173,27 +243,43 @@ export function BillsView() {
           <section className="card p-4">
             <h2 className="mb-3 text-sm font-semibold text-fg">All bills</h2>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {bills.map((bill) => (
-                <button
-                  key={bill.id}
-                  type="button"
-                  onClick={() => openEditor(bill)}
-                  className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-left hover:bg-elevated"
-                >
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-medium text-fg">
-                      {bill.title || bill.data.payee || 'Bill'}
+              {bills.map((bill) => {
+                const info = dueInfo.get(bill.id);
+                const paid = info ? !!bill.data.payments?.[info.occ.occKey] : false;
+                return (
+                  <button
+                    key={bill.id}
+                    type="button"
+                    onClick={() => openEditor(bill)}
+                    className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-left hover:bg-elevated"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-medium text-fg">
+                        {bill.title || bill.data.payee || 'Bill'}
+                      </div>
+                      <div className="text-xs text-muted">
+                        {bill.data.payee}
+                        {bill.recurrence ? ' · recurring' : ''}
+                      </div>
+                      <div className="text-xs text-muted">
+                        {info
+                          ? `${info.upcoming ? 'Next due' : 'Last due'} ${info.occ.occKey}`
+                          : 'No due date'}
+                      </div>
                     </div>
-                    <div className="text-xs text-muted">
-                      {bill.data.payee}
-                      {bill.recurrence ? ' · recurring' : ''}
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      <Badge tone="muted">
+                        {bill.data.currency} {bill.data.amount}
+                      </Badge>
+                      {info && (
+                        <Badge tone={paid ? 'success' : 'warning'}>
+                          {paid ? 'Paid' : 'Unpaid'}
+                        </Badge>
+                      )}
                     </div>
-                  </div>
-                  <Badge tone="muted">
-                    {bill.data.currency} {bill.data.amount}
-                  </Badge>
-                </button>
-              ))}
+                  </button>
+                );
+              })}
             </div>
           </section>
         </div>

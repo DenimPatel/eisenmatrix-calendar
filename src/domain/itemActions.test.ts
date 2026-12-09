@@ -4,10 +4,15 @@ import { itemRepo, reminderLogRepo, type ItemPatch } from '@/db/repository';
 import { useUiStore } from '@/store/useUiStore';
 import { createItem, normalizeItem } from './itemFactory';
 import {
+  archiveItems,
+  completeItems,
   createItemsPersisted,
   deleteItem,
   deleteItems,
+  moveItems,
+  patchItem,
   pruneItemReminders,
+  restoreItems,
   saveItem,
   setStatus,
   skipOccurrence,
@@ -22,7 +27,15 @@ import { upcomingReminders } from './reminders';
 import { habitStreak } from './stats';
 import { dateKeyOf, formatISODate, parseLocalDate } from '@/lib/date';
 import { addDays } from 'date-fns';
-import type { HabitItem, Item, Occurrence, RecurrenceRule, Reminder, TaskItem } from '@/types';
+import {
+  MAX_HISTORY,
+  type HabitItem,
+  type Item,
+  type Occurrence,
+  type RecurrenceRule,
+  type Reminder,
+  type TaskItem,
+} from '@/types';
 
 function task(id: string, title: string, parentId: string | null = null): Item {
   return normalizeItem({ ...createItem({ kind: 'task', title }), id, parentId });
@@ -213,6 +226,83 @@ describe('saveItem', () => {
   });
 });
 
+describe('history cap', () => {
+  function historyEntries(count: number): Item['history'] {
+    return Array.from({ length: count }, (_, i) => ({
+      id: `h${i}`,
+      timestamp: i,
+      field: 'Title',
+      oldValue: `v${i - 1}`,
+      newValue: `v${i}`,
+      user: 'User',
+    }));
+  }
+
+  /** The stored row as written, bypassing `itemRepo`'s normalize-on-read. */
+  async function rawItem(id: string): Promise<Item> {
+    return (await db.items.get(id))!;
+  }
+
+  it('caps history at MAX_HISTORY via patchItem keeping newest, and undo still works', async () => {
+    const item = createItem({ kind: 'task', title: 'base' });
+    await itemRepo.create(item);
+
+    const edits = MAX_HISTORY + 10;
+    for (let i = 1; i <= edits; i++) {
+      await patchItem(item.id, { title: `Title ${i}` }, { silent: true });
+    }
+
+    const stored = await rawItem(item.id);
+    expect(stored.history).toHaveLength(MAX_HISTORY);
+    expect(stored.history[0]).toMatchObject({
+      field: 'Title',
+      oldValue: `Title ${edits - MAX_HISTORY}`,
+      newValue: `Title ${edits - MAX_HISTORY + 1}`,
+    });
+    expect(stored.history.at(-1)).toMatchObject({
+      field: 'Title',
+      oldValue: `Title ${edits - 1}`,
+      newValue: `Title ${edits}`,
+    });
+
+    expect(await useUiStore.getState().undo()).toBe(true);
+    const undone = await rawItem(item.id);
+    expect(undone.title).toBe(`Title ${edits - 1}`);
+    expect(undone.history).toHaveLength(MAX_HISTORY);
+  });
+
+  it('caps history on the saveItem and patchItemAtomic paths from an oversized row', async () => {
+    const item: Item = {
+      ...createItem({ kind: 'task', title: 'Seeded' }),
+      history: historyEntries(MAX_HISTORY + 20),
+    };
+    await itemRepo.create(item);
+
+    await saveItem({ ...item, title: 'Saved' }, { silent: true });
+
+    let stored = await rawItem(item.id);
+    expect(stored.title).toBe('Saved');
+    expect(stored.history).toHaveLength(MAX_HISTORY);
+    expect(stored.history.at(-1)).toMatchObject({
+      field: 'Title',
+      oldValue: 'Seeded',
+      newValue: 'Saved',
+    });
+
+    await toggleDone(stored);
+
+    stored = await rawItem(item.id);
+    expect(stored.status).toBe('done');
+    expect(stored.history).toHaveLength(MAX_HISTORY);
+    expect(stored.history.at(-2)).toMatchObject({
+      field: 'Status',
+      oldValue: 'todo',
+      newValue: 'done',
+    });
+    expect(stored.history.at(-1)?.field).toBe('Completed At');
+  });
+});
+
 describe('deleteItem', () => {
   it('restores the parent and every descendant on undo', async () => {
     await itemRepo.createMany([
@@ -324,6 +414,62 @@ describe('deleteItems', () => {
 
     expect(useUiStore.getState().undoStack.map((e) => e.label)).toEqual(['Delete 3 items']);
     expect(useUiStore.getState().toasts.map((t) => t.message)).toEqual(['Deleted 3 items']);
+  });
+});
+
+describe('bulk patch actions (grouped undo)', () => {
+  it('completes 3 items with one undo entry and one toast; one Undo restores all', async () => {
+    await itemRepo.createMany([task('b1', 'One'), task('b2', 'Two'), task('b3', 'Three')]);
+    await completeItems(await itemRepo.all());
+    expect((await itemRepo.all()).map((i) => i.status).sort()).toEqual(['done', 'done', 'done']);
+    expect(useUiStore.getState().undoStack.map((e) => e.label)).toEqual(['Complete 3 items']);
+    expect(useUiStore.getState().toasts.map((t) => t.message)).toEqual(['Completed 3 items']);
+    expect(useUiStore.getState().toasts[0].actionLabel).toBe('Undo');
+
+    expect(await useUiStore.getState().undo()).toBe(true);
+    expect((await itemRepo.all()).map((i) => i.status).sort()).toEqual(['todo', 'todo', 'todo']);
+  });
+
+  it('archives 30 items under one grouped entry that one Undo fully restores', async () => {
+    await itemRepo.createMany(Array.from({ length: 30 }, (_, i) => task(`bulk-${i}`, `Item ${i}`)));
+    await archiveItems(await itemRepo.all());
+    expect(useUiStore.getState().undoStack).toHaveLength(1);
+    expect((await itemRepo.all()).every((i) => i.archivedAt !== null)).toBe(true);
+
+    expect(await useUiStore.getState().undo()).toBe(true);
+    const restored = await itemRepo.all();
+    expect(restored).toHaveLength(30);
+    expect(restored.every((i) => i.archivedAt === null)).toBe(true);
+  });
+
+  it('moves items with one undo entry and restores archived items likewise', async () => {
+    await itemRepo.createMany([task('m1', 'One'), task('m2', 'Two')]);
+    const archived = task('m3', 'Three');
+    await itemRepo.create({ ...archived, archivedAt: Date.now() });
+
+    await moveItems(
+      (await itemRepo.all()).filter((i) => i.id !== 'm3'),
+      'list-x',
+    );
+    expect((await itemRepo.all()).filter((i) => i.listId === 'list-x')).toHaveLength(2);
+    expect(useUiStore.getState().undoStack.map((e) => e.label)).toEqual(['Move 2 items']);
+    await useUiStore.getState().undo();
+    expect((await itemRepo.all()).every((i) => i.listId === null)).toBe(true);
+
+    await restoreItems([(await itemRepo.get('m3'))!]);
+    expect((await itemRepo.get('m3'))!.archivedAt).toBeNull();
+    expect(useUiStore.getState().undoStack.map((e) => e.label)).toEqual(['Restore 1 items']);
+    await useUiStore.getState().undo();
+    expect((await itemRepo.get('m3'))!.archivedAt).not.toBeNull();
+  });
+
+  it('does nothing (no undo, no toast) for an empty or already-matching selection', async () => {
+    await itemRepo.createMany([task('n1', 'One')]);
+    await completeItems([]);
+    await moveItems(await itemRepo.all(), null);
+    expect(useUiStore.getState().undoStack).toEqual([]);
+    expect(useUiStore.getState().toasts).toEqual([]);
+    expect((await itemRepo.get('n1'))!.status).toBe('todo');
   });
 });
 

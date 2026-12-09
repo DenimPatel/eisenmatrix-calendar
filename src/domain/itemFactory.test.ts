@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createItem, defaultDataFor, normalizeItem } from './itemFactory';
 import { expandOccurrences } from './recurrence';
-import { ITEM_KINDS, type ItemKind, type RecurrenceRule } from '@/types';
+import { ITEM_KINDS, MAX_HISTORY, type ItemKind, type RecurrenceRule } from '@/types';
 
 const DAILY: RecurrenceRule = {
   freq: 'daily',
@@ -107,5 +107,25 @@ describe('createItem recurrence defaults', () => {
     expect(item.checklist).toEqual([]);
     expect(item.occurrences).toEqual({});
     expect(item.data).toEqual(defaultDataFor('task'));
+  });
+
+  it('trims an imported history to the most recent MAX_HISTORY entries', () => {
+    const history = Array.from({ length: MAX_HISTORY + 10 }, (_, i) => ({
+      id: `h${i}`,
+      timestamp: i,
+      field: 'Title',
+      oldValue: `v${i - 1}`,
+      newValue: `v${i}`,
+      user: 'User',
+    }));
+
+    const item = normalizeItem({ kind: 'task', title: 'Imported', history });
+
+    expect(item.history).toHaveLength(MAX_HISTORY);
+    expect(item.history[0].id).toBe('h10');
+    expect(item.history.at(-1)?.id).toBe(`h${MAX_HISTORY + 9}`);
+
+    const small = history.slice(0, 3);
+    expect(normalizeItem({ kind: 'task', history: small }).history).toEqual(small);
   });
 });

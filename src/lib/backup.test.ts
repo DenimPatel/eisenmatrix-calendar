@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   BACKUP_VERSION,
+  MAX_IMPORT_BYTES,
+  MAX_IMPORT_ITEMS,
+  assertImportFileSize,
   buildBackup,
   backupToJSON,
   mergeImportedItems,
@@ -406,6 +409,54 @@ describe('backup', () => {
       expect(overwrite.toPut.map((i) => i.id)).toEqual(['p', 'c']);
       expect(overwrite.toPut[1].parentId).toBe('p');
     });
+  });
+});
+
+describe('import size and count guards', () => {
+  it('caps imports at 25 MB and 50,000 items', () => {
+    expect(MAX_IMPORT_BYTES).toBe(25 * 1024 * 1024);
+    expect(MAX_IMPORT_ITEMS).toBe(50_000);
+  });
+
+  it('rejects a file above the size limit, naming its size and the limit', () => {
+    const oversized = { size: MAX_IMPORT_BYTES + 1024 * 1024 } as File;
+    expect(() => assertImportFileSize(oversized)).toThrow(/26\.0 MB/);
+    expect(() => assertImportFileSize(oversized)).toThrow(/limit is 25 MB/);
+  });
+
+  it('allows a file exactly at the size limit', () => {
+    expect(() => assertImportFileSize({ size: MAX_IMPORT_BYTES } as File)).not.toThrow();
+  });
+
+  it('rejects an oversized file in readTextFile before any FileReader read', async () => {
+    let reads = 0;
+    class SpyFileReader {
+      onload: ((event: { target: { result: unknown } }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      readAsText(): void {
+        reads++;
+        this.onload?.({ target: { result: 'content' } });
+      }
+    }
+    vi.stubGlobal('FileReader', SpyFileReader);
+    try {
+      const oversized = { size: MAX_IMPORT_BYTES + 1024 * 1024 } as File;
+      await expect(readTextFile(oversized)).rejects.toThrow(/26\.0 MB.*25 MB/);
+      expect(reads).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('refuses a backup with more than the item limit, naming count and limit', () => {
+    const rawItems = Array.from({ length: MAX_IMPORT_ITEMS + 1 }, (_, i) => ({
+      id: `bulk-${i}`,
+      kind: 'task',
+      title: `Bulk ${i}`,
+    }));
+    const json = JSON.stringify({ app: 'eisenmatrix', version: 2, items: rawItems, lists: [] });
+    expect(() => parseBackup(json)).toThrow(/50001/);
+    expect(() => parseBackup(json)).toThrow(/50000/);
   });
 });
 

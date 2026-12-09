@@ -1,4 +1,5 @@
 import type { Item } from '@/types';
+import { MAX_IMPORT_ITEMS } from './backup';
 import { newId } from './id';
 import { reportFailure } from './reportFailure';
 import { validateItem } from './itemValidation';
@@ -151,6 +152,9 @@ export function csvToItems(text: string): ParsedCSV {
     throw new Error('Not an EisenMatrix CSV (empty file)');
   }
   const [header, ...rows] = records;
+  if (rows.length > MAX_IMPORT_ITEMS) {
+    throw new Error(`CSV contains ${rows.length} items; the limit is ${MAX_IMPORT_ITEMS} items.`);
+  }
   const index = Object.fromEntries(header.map((h, i) => [h.trim(), i]));
   if (!header.some((h) => CSV_COLUMNS.includes(h.trim()))) {
     throw new Error('Not an EisenMatrix CSV (no recognized columns)');

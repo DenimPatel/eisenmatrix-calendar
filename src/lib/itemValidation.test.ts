@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coerceItemShape, isKind, validateItem } from './itemValidation';
+import { coerceItemShape, isKind, itemFieldErrors, validateItem } from './itemValidation';
 import type { Item, RecurrenceRule } from '@/types';
 
 function shapeRule(input: unknown): RecurrenceRule | null {
@@ -72,6 +72,19 @@ describe('itemValidation occurrence overrides', () => {
     expect(shapeRule({ freq: 'weekly', overrides: { k: 5 } })?.overrides).toEqual({});
     expect(shapeRule({ freq: 'weekly', overrides: [1] })?.overrides).toEqual({});
     expect(coerceItemShape({ recurrence: { freq: 'weekly' } }).recurrence?.overrides).toEqual({});
+  });
+});
+
+describe('itemFieldErrors', () => {
+  it('flags a blank title and an end before start, and allows equal or missing ends', () => {
+    expect(itemFieldErrors({ title: '  ', start: '2026-07-20', end: '2026-07-19' })).toEqual({
+      title: 'Title is required.',
+      end: 'End must be on or after start.',
+    });
+    expect(
+      itemFieldErrors({ title: 'T', start: '2026-07-20T09:00', end: '2026-07-20T09:00' }),
+    ).toEqual({});
+    expect(itemFieldErrors({ title: 'T', start: '2026-07-20', end: null })).toEqual({});
   });
 });
 

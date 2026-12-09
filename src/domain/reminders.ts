@@ -18,7 +18,13 @@ export function reminderFireTime(occurrence: Occurrence, reminder: Reminder): nu
   if (!start) return null;
 
   if (typeof reminder.offsetMinutes === 'number') {
-    return start.getTime() + reminder.offsetMinutes * 60_000;
+    // Whole days shift the calendar day (wall-clock, so "1 day before at 09:00" stays 09:00
+    // across DST, matching the timeOfDay path); any sub-day remainder stays elapsed minutes.
+    const wholeDays = Math.trunc(reminder.offsetMinutes / 1440);
+    const remainderMinutes = reminder.offsetMinutes - wholeDays * 1440;
+    const shifted = new Date(start);
+    shifted.setDate(shifted.getDate() + wholeDays);
+    return shifted.getTime() + remainderMinutes * 60_000;
   }
 
   if (reminder.timeOfDay) {

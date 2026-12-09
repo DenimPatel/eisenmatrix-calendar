@@ -5,6 +5,15 @@ import type { Item, List } from '@/types';
 
 export const BACKUP_VERSION = 2;
 
+export const MAX_IMPORT_BYTES = 25 * 1024 * 1024;
+export const MAX_IMPORT_ITEMS = 50_000;
+
+export function assertImportFileSize(file: File): void {
+  if (file.size > MAX_IMPORT_BYTES) {
+    throw new Error(`File is ${(file.size / 1024 / 1024).toFixed(1)} MB; the limit is 25 MB.`);
+  }
+}
+
 export interface BackupPayload {
   app: 'eisenmatrix';
   version: number;
@@ -65,6 +74,11 @@ export function parseBackup(json: string): ParsedBackup {
     throw new Error('Not an EisenMatrix backup (no items or tasks array)');
   }
   const rawItems = (hasItems ? payload.items : payload.tasks) as unknown[];
+  if (rawItems.length > MAX_IMPORT_ITEMS) {
+    throw new Error(
+      `Backup contains ${rawItems.length} items; the limit is ${MAX_IMPORT_ITEMS} items.`,
+    );
+  }
   const lists = Array.isArray(payload.lists) ? payload.lists : [];
   const items: Item[] = [];
   let invalid = 0;
@@ -158,6 +172,11 @@ export function downloadFile(filename: string, content: string | Blob, mime = 't
 }
 
 export function readTextFile(file: File): Promise<string> {
+  try {
+    assertImportFileSize(file);
+  } catch (error) {
+    return Promise.reject(error);
+  }
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = (event) => resolve((event.target?.result as string) ?? '');

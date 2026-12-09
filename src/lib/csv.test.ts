@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MAX_IMPORT_ITEMS } from './backup';
 import { csvToItems, itemsToCSV, parseCSV, toCSV } from './csv';
 import { createItem } from '@/domain/itemFactory';
 import { normalizeItem } from '@/domain/itemFactory';
@@ -221,6 +222,13 @@ describe('csv', () => {
   it('keeps a leading apostrophe in the original title on import', () => {
     const [item] = csvToItems("id,kind,title\r\nq-1,task,'=not a formula").items;
     expect(item.title).toBe("'=not a formula");
+  });
+
+  it('refuses a CSV with more than the item limit, naming count and limit', () => {
+    const rows = Array.from({ length: MAX_IMPORT_ITEMS + 1 }, (_, i) => `bulk-${i},task,Bulk ${i}`);
+    const csv = ['id,kind,title', ...rows].join('\r\n');
+    expect(() => csvToItems(csv)).toThrow(/50001/);
+    expect(() => csvToItems(csv)).toThrow(/50000/);
   });
 
   it('warns and toasts, then falls back, for an unreadable JSON field', () => {

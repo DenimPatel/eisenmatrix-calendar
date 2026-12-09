@@ -13,6 +13,7 @@ import {
 import { createItem, defaultDataFor, normalizeItem } from '@/domain/itemFactory';
 import {
   ITEM_KINDS,
+  MAX_HISTORY,
   type AppSettings,
   type Item,
   type ItemKind,
@@ -349,6 +350,73 @@ describe('reminderLog unique index migration', () => {
     await expect(
       upgraded.reminderLog.add({ itemId: 'a', occKey: 'k', firedAt: 4 }),
     ).rejects.toBeInstanceOf(Dexie.ConstraintError);
+  });
+});
+
+/** The v4 schema, kept so the v5 history trim can be exercised on existing rows. */
+class LegacyV4DB extends Dexie {
+  items!: Table<Item, string>;
+
+  constructor(name: string) {
+    super(name);
+    this.version(4).stores({
+      items: 'id, kind, status, listId, parentId, start, dueAt, archivedAt, *tags, [kind+status]',
+      lists: 'id, kind, order',
+      settings: 'key',
+      reminderLog: '++id, &[itemId+occKey], firedAt',
+      backups: '++id, createdAt',
+      reminderFailures: '++id, &[itemId+dedupeKey], attemptedAt',
+    });
+  }
+}
+
+describe('history cap migration (v5)', () => {
+  let seq = 0;
+  const opened: EisenMatrixDB[] = [];
+
+  afterEach(async () => {
+    while (opened.length) await opened.pop()!.delete();
+  });
+
+  function history(count: number): Item['history'] {
+    return Array.from({ length: count }, (_, i) => ({
+      id: `h${i}`,
+      timestamp: i,
+      field: 'Title',
+      oldValue: `v${i - 1}`,
+      newValue: `v${i}`,
+      user: 'User',
+    }));
+  }
+
+  it('trims oversized histories to the newest MAX_HISTORY, leaving other fields and small rows untouched', async () => {
+    seq += 1;
+    const name = `test-history-cap-${seq}`;
+    const legacy = new LegacyV4DB(name);
+    const oversized: Item = {
+      ...task('big', 'Big title'),
+      notes: 'keep me',
+      tags: ['x'],
+      history: history(MAX_HISTORY + 20),
+    };
+    const small: Item = { ...task('small', 'Small'), history: history(2) };
+    const exact: Item = { ...task('exact', 'Exact'), history: history(MAX_HISTORY) };
+    await legacy.items.bulkAdd([oversized, small, exact]);
+    legacy.close();
+
+    const upgraded = new EisenMatrixDB(name);
+    opened.push(upgraded);
+    await upgraded.open();
+
+    const big = (await upgraded.items.get('big'))!;
+    expect(big.history).toHaveLength(MAX_HISTORY);
+    expect(big.history[0].id).toBe('h20');
+    expect(big.history.at(-1)?.id).toBe(`h${MAX_HISTORY + 19}`);
+    const { history: _bigHistory, ...bigRest } = big;
+    const { history: _oversizedHistory, ...oversizedRest } = oversized;
+    expect(bigRest).toEqual(oversizedRest);
+    expect(await upgraded.items.get('small')).toEqual(small);
+    expect(await upgraded.items.get('exact')).toEqual(exact);
   });
 });
 

@@ -17,7 +17,7 @@ import { createItem } from '@/domain/itemFactory';
 import { useUiStore } from '@/store/useUiStore';
 import { DEFAULT_SETTINGS, type AppSettings } from '@/types';
 import { LEGACY_MIGRATION_KEY, LEGACY_MIGRATION_VERSION } from '@/db/migrations/legacyTasks';
-import { buildBackup } from '@/lib/backup';
+import { MAX_IMPORT_BYTES, MAX_IMPORT_ITEMS, buildBackup } from '@/lib/backup';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -30,6 +30,8 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const picked = vi.hoisted(() => ({
   file: null as File | null,
   pickCalls: 0,
+  readCalls: 0,
+  readText: null as string | null,
   readThrows: false,
   readError: undefined as unknown,
   pickThrows: false,
@@ -46,7 +48,9 @@ vi.mock('@/lib/backup', async (importOriginal) => {
       return picked.file;
     },
     readTextFile: async (file: File) => {
+      picked.readCalls += 1;
       if (picked.readThrows) throw picked.readError;
+      if (picked.readText !== null) return picked.readText;
       return actual.readTextFile(file);
     },
   };
@@ -119,6 +123,18 @@ async function clickImportCSV(host: HTMLElement): Promise<void> {
   await vi.waitFor(() => expect(picked.pickCalls).toBe(before + 1));
 }
 
+async function clickImportJSON(host: HTMLElement): Promise<void> {
+  const button = Array.from(host.querySelectorAll('button')).find(
+    (el) => el.textContent?.trim() === 'Import JSON',
+  );
+  expect(button).toBeDefined();
+  const before = picked.pickCalls;
+  await act(async () => {
+    button!.click();
+  });
+  await vi.waitFor(() => expect(picked.pickCalls).toBe(before + 1));
+}
+
 function messages(): string[] {
   return useUiStore.getState().toasts.map((t) => t.message);
 }
@@ -130,6 +146,8 @@ function tones(): string[] {
 beforeEach(async () => {
   await db.items.clear();
   picked.file = new File([VALID_CSV], 'items.csv', { type: 'text/csv' });
+  picked.readCalls = 0;
+  picked.readText = null;
   picked.readThrows = false;
   picked.readError = undefined;
   picked.pickThrows = false;
@@ -237,6 +255,88 @@ describe('SettingsView CSV import', () => {
     expect(await itemRepo.all()).toHaveLength(0);
     await unmount(mounted);
   });
+});
+
+describe('SettingsView import size and count guards', () => {
+  const oversizedFile = { size: MAX_IMPORT_BYTES + 1024 * 1024, name: 'big.json' } as File;
+
+  it('rejects an oversized JSON file before it is read and writes nothing', async () => {
+    picked.file = oversizedFile;
+    const mounted = await mountSettings();
+    await clickImportJSON(mounted.host);
+
+    await vi.waitFor(() =>
+      expect(messages()).toEqual(['Import failed: File is 26.0 MB; the limit is 25 MB.']),
+    );
+    await drain();
+
+    expect(picked.readCalls).toBe(0);
+    expect(await itemRepo.all()).toHaveLength(0);
+    await unmount(mounted);
+  });
+
+  it('rejects an oversized CSV file before it is read and writes nothing', async () => {
+    picked.file = oversizedFile;
+    const mounted = await mountSettings();
+    await clickImportCSV(mounted.host);
+
+    await vi.waitFor(() =>
+      expect(messages()).toEqual(['Import failed: File is 26.0 MB; the limit is 25 MB.']),
+    );
+    await drain();
+
+    expect(picked.readCalls).toBe(0);
+    expect(await itemRepo.all()).toHaveLength(0);
+    await unmount(mounted);
+  });
+
+  it('refuses an oversized JSON item count before creating items', async () => {
+    const createMany = vi.spyOn(itemRepo, 'createMany').mockResolvedValue(undefined);
+    picked.readText = JSON.stringify({
+      app: 'eisenmatrix',
+      version: 2,
+      items: Array.from({ length: MAX_IMPORT_ITEMS + 1 }, (_, i) => ({
+        id: `bulk-${i}`,
+        kind: 'task',
+        title: `Bulk ${i}`,
+      })),
+      lists: [],
+    });
+    const mounted = await mountSettings();
+    await clickImportJSON(mounted.host);
+
+    await vi.waitFor(() =>
+      expect(messages()).toEqual([
+        `Import failed: Backup contains ${MAX_IMPORT_ITEMS + 1} items; the limit is ${MAX_IMPORT_ITEMS} items.`,
+      ]),
+    );
+    await drain();
+
+    expect(createMany).not.toHaveBeenCalled();
+    expect(await itemRepo.all()).toHaveLength(0);
+    await unmount(mounted);
+  }, 20_000);
+
+  it('refuses an oversized CSV item count before creating items', async () => {
+    const createMany = vi.spyOn(itemRepo, 'createMany').mockResolvedValue(undefined);
+    picked.readText = [
+      'id,kind,title',
+      ...Array.from({ length: MAX_IMPORT_ITEMS + 1 }, (_, i) => `bulk-${i},task,Bulk ${i}`),
+    ].join('\r\n');
+    const mounted = await mountSettings();
+    await clickImportCSV(mounted.host);
+
+    await vi.waitFor(() =>
+      expect(messages()).toEqual([
+        `Import failed: CSV contains ${MAX_IMPORT_ITEMS + 1} items; the limit is ${MAX_IMPORT_ITEMS} items.`,
+      ]),
+    );
+    await drain();
+
+    expect(createMany).not.toHaveBeenCalled();
+    expect(await itemRepo.all()).toHaveLength(0);
+    await unmount(mounted);
+  }, 20_000);
 });
 
 describe('SettingsView daily digest control', () => {

@@ -10,7 +10,17 @@ import { useChildren, useLists, useSetting } from '@/hooks/useData';
 import { cn } from '@/lib/cn';
 import { newId } from '@/lib/id';
 import type { ItemPatch } from '@/db/repository';
-import { dateKeyOf, formatISODate, formatTime, hasTimeComponent, parseLocalDate } from '@/lib/date';
+import {
+  addDays,
+  calendarDaysBetween,
+  dateKeyOf,
+  formatISODate,
+  formatISODateTime,
+  formatTime,
+  hasTimeComponent,
+  parseLocalDate,
+} from '@/lib/date';
+import { itemFieldErrors, validateItem, type ItemFieldErrors } from '@/lib/itemValidation';
 import { ITEM_KIND_LABELS, ITEM_STATUS_LABELS, PRIORITY_LABELS } from '@/lib/labels';
 import { createItem } from '@/domain/itemFactory';
 import {
@@ -63,6 +73,25 @@ function seedDraft(item: Item, occKey: string | null): Item {
   draft.end = occurrence.end;
   draft.allDay = occurrence.allDay;
   return draft;
+}
+
+/**
+ * Due date after a start edit: it follows the start only when it tracked the old start;
+ * otherwise the due offset from the old start is preserved (same day and time-of-day shift).
+ */
+function dueAfterStartChange(prev: Item, nextStart: string): Item['dueAt'] {
+  if (!prev.dueAt || !nextStart) return prev.dueAt;
+  if (prev.dueAt === prev.start) return nextStart;
+  const oldStart = parseLocalDate(prev.start);
+  const due = parseLocalDate(prev.dueAt);
+  const next = parseLocalDate(nextStart);
+  if (!oldStart || !due || !next) return prev.dueAt;
+  if (due.getTime() === oldStart.getTime()) return nextStart;
+  const shifted = addDays(due, calendarDaysBetween(oldStart, next));
+  const timeShiftMinutes =
+    next.getHours() * 60 + next.getMinutes() - (oldStart.getHours() * 60 + oldStart.getMinutes());
+  shifted.setMinutes(shifted.getMinutes() + timeShiftMinutes);
+  return hasTimeComponent(prev.dueAt) ? formatISODateTime(shifted) : formatISODate(shifted);
 }
 
 /** Every field an edit re-applies to the whole series. */
@@ -132,6 +161,11 @@ export function ItemEditorSheet() {
   const [tagInput, setTagInput] = useState('');
   const [scope, setScope] = useState<'occurrence' | 'future' | 'all'>('all');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<ItemFieldErrors>({});
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const discardReturnRef = useRef<HTMLElement | null>(null);
+  const keepEditingRef = useRef<HTMLButtonElement>(null);
   const children = useChildren(draft?.id ?? null);
   const titleRef = useRef<HTMLInputElement>(null);
 
@@ -143,11 +177,18 @@ export function ItemEditorSheet() {
       setTab('details');
       setScope(editor.item.recurrence && editor.occurrenceKey ? 'occurrence' : 'all');
       setConfirmDelete(false);
+      setConfirmDiscard(false);
+      setFieldErrors({});
+      setSaveError(null);
     } else {
       setDraft(null);
       setSeed(null);
     }
   }, [editor.open, editor.item, editor.occurrenceKey]);
+
+  useEffect(() => {
+    if (confirmDiscard) keepEditingRef.current?.focus();
+  }, [confirmDiscard]);
 
   const isRecurring = !!draft?.recurrence;
 
@@ -176,6 +217,44 @@ export function ItemEditorSheet() {
   const skipOnly = scopedToOccurrence && scope === 'occurrence';
   const deleteUnavailable = scopedToOccurrence && scope === 'future';
 
+  // Switching to "all" reseeds the schedule from the series row, so compare against that
+  // baseline there; otherwise a scope switch alone (or an untouched occurrence seed) prompts.
+  const dirtyBaseline =
+    seed && scope === 'all' && editor.item
+      ? { ...seed, start: editor.item.start, end: editor.item.end, allDay: editor.item.allDay }
+      : seed;
+  const isDirty =
+    !!dirtyBaseline &&
+    (JSON.stringify(draft) !== JSON.stringify(dirtyBaseline) || tagInput.trim() !== '');
+
+  const requestClose = () => {
+    if (confirmDiscard) return;
+    if (confirmDelete) {
+      setConfirmDelete(false);
+      return;
+    }
+    if (!isDirty) {
+      closeEditor();
+      return;
+    }
+    const active = document.activeElement;
+    discardReturnRef.current =
+      active instanceof HTMLElement && active.closest('[role="dialog"]') ? active : null;
+    setConfirmDiscard(true);
+  };
+
+  const keepEditing = () => {
+    setConfirmDiscard(false);
+    const target = discardReturnRef.current;
+    if (target && document.contains(target)) target.focus();
+    else titleRef.current?.focus();
+  };
+
+  const discardChanges = () => {
+    setConfirmDiscard(false);
+    closeEditor();
+  };
+
   const changeScope = (next: 'occurrence' | 'future' | 'all') => {
     setConfirmDelete(false);
     if (next === scope) return;
@@ -192,7 +271,16 @@ export function ItemEditorSheet() {
     setDraft((prev) => (prev ? { ...prev, ...range } : prev));
   };
 
-  const update = (patch: Partial<Item>) =>
+  const update = (patch: Partial<Item>) => {
+    // A field being edited again drops its stale save error; the next save re-validates.
+    setFieldErrors((prev) => {
+      if (!prev.title && !prev.end) return prev;
+      const next = { ...prev };
+      if ('title' in patch) delete next.title;
+      if ('start' in patch || 'end' in patch) delete next.end;
+      return next;
+    });
+    setSaveError(null);
     setDraft((prev) => {
       if (!prev) return prev;
       if (!occurrenceScoped) return { ...prev, ...patch } as Item;
@@ -202,6 +290,7 @@ export function ItemEditorSheet() {
       }
       return Object.keys(next).length ? ({ ...prev, ...next } as Item) : prev;
     });
+  };
   const updateData = (patch: Record<string, unknown>) =>
     setDraft((prev) => {
       if (!prev || occurrenceScoped) return prev;
@@ -219,6 +308,24 @@ export function ItemEditorSheet() {
   };
 
   const handleSave = async () => {
+    // Validate before any save path (series, occurrence or future) can persist the draft.
+    // In occurrence/future scope an untouched seeded end is not user-set: the engine derives
+    // the occurrence end from the series duration (and the split drops an inverted tail end),
+    // so only an explicitly edited end that precedes the start blocks those saves.
+    const errors = itemFieldErrors(draft);
+    const seededOccurrence = !!draft.recurrence && !!editor.occurrenceKey && scope !== 'all';
+    if (seededOccurrence && seed && draft.end === seed.end) delete errors.end;
+    const validated = validateItem(draft);
+    const generic = !validated.ok && !errors.title && !errors.end ? validated.reason : null;
+    if (errors.title || errors.end || generic) {
+      setFieldErrors(errors);
+      setSaveError(generic);
+      if (errors.title) setTab('details');
+      else if (errors.end) setTab('schedule');
+      return;
+    }
+    setFieldErrors({});
+    setSaveError(null);
     const occKey = editor.occurrenceKey;
     if (draft.recurrence && occKey && scope !== 'all') {
       const written = await updateRecurring(
@@ -280,7 +387,7 @@ export function ItemEditorSheet() {
   return (
     <Sheet
       open={editor.open}
-      onClose={closeEditor}
+      onClose={requestClose}
       width="lg"
       initialFocusRef={titleRef}
       title={draft.title || 'Untitled'}
@@ -302,7 +409,7 @@ export function ItemEditorSheet() {
             {skipOnly ? 'Skip this occurrence' : 'Delete'}
           </Button>
           <div className="flex gap-2">
-            <Button variant="ghost" onClick={closeEditor}>
+            <Button variant="ghost" onClick={requestClose}>
               Cancel
             </Button>
             <Button variant="primary" onClick={handleSave}>
@@ -354,6 +461,25 @@ export function ItemEditorSheet() {
         </div>
       )}
 
+      {confirmDiscard && (
+        <div
+          role="alertdialog"
+          aria-label="Discard unsaved changes?"
+          className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300"
+        >
+          <p className="font-medium">Discard unsaved changes?</p>
+          <p className="mt-1">Your edits to “{draft.title}” have not been saved.</p>
+          <div className="mt-2 flex justify-end gap-2">
+            <Button ref={keepEditingRef} variant="ghost" size="sm" onClick={keepEditing}>
+              Keep editing
+            </Button>
+            <Button variant="danger" size="sm" onClick={discardChanges}>
+              Discard changes
+            </Button>
+          </div>
+        </div>
+      )}
+
       {confirmDelete && (
         <div
           role="alertdialog"
@@ -379,6 +505,12 @@ export function ItemEditorSheet() {
         </div>
       )}
 
+      {saveError && (
+        <p role="alert" className="mb-4 text-xs text-rose-600 dark:text-rose-400">
+          {saveError}
+        </p>
+      )}
+
       <Tabs
         className="mb-4"
         value={tab}
@@ -392,7 +524,7 @@ export function ItemEditorSheet() {
       >
         <TabPanel value="details">
           <div className="space-y-4">
-            <Field label="Title">
+            <Field label="Title" error={fieldErrors.title}>
               <input
                 ref={titleRef}
                 className="input"
@@ -616,10 +748,12 @@ export function ItemEditorSheet() {
                         ? draft.end
                         : `${formatISODate(parseLocalDate(draft.end)!)}T${time}`
                     : null;
+                  // `dueAt` is deliberately untouched: toggling All day must not clobber a
+                  // due date that differs from the start (series-only too, so occurrence
+                  // scope strips it below in `update` regardless).
                   update({
                     allDay,
                     start: next,
-                    dueAt: next,
                     end,
                     reminders: reconciled.reminders,
                   });
@@ -640,7 +774,7 @@ export function ItemEditorSheet() {
                       const dateKey = e.target.value;
                       const time = !draft.allDay && draft.start ? formatTime(draft.start) : '';
                       const next = time ? `${dateKey}T${time}` : dateKey;
-                      update({ start: next, dueAt: next });
+                      update({ start: next, dueAt: dueAfterStartChange(draft, next) });
                     }}
                   />
                   {!draft.allDay && (
@@ -654,7 +788,7 @@ export function ItemEditorSheet() {
                           ? formatISODate(parseLocalDate(draft.start)!)
                           : formatISODate(new Date());
                         const next = `${dateKey}T${e.target.value || '09:00'}`;
-                        update({ start: next, dueAt: next });
+                        update({ start: next, dueAt: dueAfterStartChange(draft, next) });
                       }}
                     />
                   )}
@@ -680,7 +814,7 @@ export function ItemEditorSheet() {
               </Field>
             </div>
 
-            <Field label="End">
+            <Field label="End" error={fieldErrors.end}>
               <input
                 type="datetime-local"
                 className="input"
