@@ -21,6 +21,7 @@ import {
   backupToJSON,
   downloadFile,
   mergeImportedItems,
+  mergeImportedLists,
   parseBackup,
   pickFile,
   readTextFile,
@@ -77,10 +78,15 @@ function importSummary(
   duplicated: number,
   invalid: number,
   invalidLists = 0,
+  listCounts?: { imported: number; skipped: number; overwritten: number; duplicated: number },
 ): string {
   const summary = `Imported ${imported} items · skipped ${skipped} · overwritten ${overwritten} · duplicated ${duplicated}`;
   const withInvalid = invalid > 0 ? `${summary} · invalid ${invalid}` : summary;
-  return invalidLists > 0 ? `${withInvalid} · invalid lists ${invalidLists}` : withInvalid;
+  const withInvalidLists =
+    invalidLists > 0 ? `${withInvalid} · invalid lists ${invalidLists}` : withInvalid;
+  return listCounts
+    ? `${withInvalidLists} · lists imported ${listCounts.imported} · lists skipped ${listCounts.skipped} · lists overwritten ${listCounts.overwritten} · lists duplicated ${listCounts.duplicated}`
+    : withInvalidLists;
 }
 
 export function SettingsView() {
@@ -165,8 +171,8 @@ export function SettingsView() {
       const parsed = parseBackup(restoreTarget.payload);
       if (parsed.invalid > 0) throw new Error(`Snapshot has ${parsed.invalid} invalid item(s)`);
       await backupRepo.add('pre-restore', JSON.stringify(buildBackup(items, lists)));
-      await itemRepo.replaceAll(parsed.items.map(normalizeItem));
       await listRepo.replaceAll(parsed.lists);
+      await itemRepo.replaceAll(parsed.items.map(normalizeItem));
     } catch (error) {
       pushToast({ message: `Restore failed: ${describeError(error)}`, tone: 'error' });
       return;
@@ -195,14 +201,20 @@ export function SettingsView() {
       if (!file) return;
       assertImportFileSize(file);
       const parsed = parseBackup(await readTextFile(file));
-      const incoming = parsed.items.map(normalizeItem);
+      const listMerge = mergeImportedLists(lists, parsed.lists, strategy);
+      const incoming = parsed.items.map((item) =>
+        item.listId && listMerge.idMap.has(item.listId)
+          ? { ...item, listId: listMerge.idMap.get(item.listId) }
+          : item,
+      );
+      const normalized = incoming.map(normalizeItem);
       const { toPut, skipped, overwritten, duplicated } = mergeImportedItems(
         items,
-        incoming,
+        normalized,
         strategy,
       );
+      if (listMerge.toPut.length) await listRepo.createMany(listMerge.toPut);
       await itemRepo.createMany(toPut);
-      if (parsed.lists.length) await listRepo.createMany(parsed.lists);
       setImportReport(
         importSummary(
           toPut.length,
@@ -211,6 +223,14 @@ export function SettingsView() {
           duplicated,
           parsed.invalid,
           parsed.invalidLists,
+          parsed.lists.length
+            ? {
+                imported: listMerge.toPut.length,
+                skipped: listMerge.skipped,
+                overwritten: listMerge.overwritten,
+                duplicated: listMerge.duplicated,
+              }
+            : undefined,
         ),
       );
       pushToast({ message: 'Backup imported', tone: 'success' });

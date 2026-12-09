@@ -7,13 +7,14 @@ import {
   buildBackup,
   backupToJSON,
   mergeImportedItems,
+  mergeImportedLists,
   parseBackup,
   readTextFile,
   timestampedName,
 } from './backup';
 import { createItem, normalizeItem } from '@/domain/itemFactory';
 import { expandOccurrences } from '@/domain/recurrence';
-import type { Item } from '@/types';
+import type { Item, List } from '@/types';
 
 function item(id: string, title: string): Item {
   return normalizeItem({ ...createItem({ kind: 'task', title }), id });
@@ -369,6 +370,58 @@ describe('backup', () => {
     expect(duplicate.duplicated).toBe(1);
     expect(duplicate.toPut.map((i) => i.id)).not.toContain('a');
     expect(duplicate.toPut).toHaveLength(2);
+  });
+
+  describe('mergeImportedLists', () => {
+    const list = (id: string, name: string, order = 0): List => ({
+      id,
+      name,
+      kind: 'project',
+      color: 'accent',
+      icon: 'list',
+      order,
+      archivedAt: null,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+
+    it('resolves list conflicts by strategy and always creates new-id lists', () => {
+      const existing = [list('a', 'Alpha'), list('b', 'Beta', 1)];
+      const incoming = [list('a', 'Alpha v2', 9), list('c', 'Gamma', 2)];
+
+      const skip = mergeImportedLists(existing, incoming, 'skip');
+      expect(skip.toPut.map((l) => l.id)).toEqual(['c']);
+      expect(skip.skipped).toBe(1);
+      expect(skip.overwritten).toBe(0);
+      expect(skip.duplicated).toBe(0);
+      expect(skip.idMap.size).toBe(0);
+
+      const overwrite = mergeImportedLists(existing, incoming, 'overwrite');
+      expect(overwrite.toPut.map((l) => l.name)).toEqual(['Alpha v2', 'Gamma']);
+      expect(overwrite.overwritten).toBe(1);
+      expect(overwrite.idMap.size).toBe(0);
+
+      const duplicate = mergeImportedLists(existing, incoming, 'duplicate');
+      expect(duplicate.duplicated).toBe(1);
+      expect(duplicate.toPut).toHaveLength(2);
+      expect(duplicate.toPut.map((l) => l.id)).not.toContain('a');
+      expect(duplicate.toPut[1].id).toBe('c');
+      const newIdForA = duplicate.idMap.get('a');
+      expect(newIdForA).toBeDefined();
+      expect(duplicate.toPut[0].id).toBe(newIdForA);
+      expect(duplicate.toPut[0]).toMatchObject({ name: 'Alpha v2', order: 9 });
+    });
+
+    it('maps a duplicated list id to one canonical new id', () => {
+      const duplicate = mergeImportedLists(
+        [list('a', 'Alpha')],
+        [list('a', 'Alpha v2'), list('a', 'Alpha v3')],
+        'duplicate',
+      );
+      expect(duplicate.duplicated).toBe(2);
+      expect(new Set(duplicate.toPut.map((l) => l.id)).size).toBe(1);
+      expect(duplicate.toPut[0].id).not.toBe('a');
+    });
   });
 
   it('builds timestamped filenames', () => {

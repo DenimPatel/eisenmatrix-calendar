@@ -285,6 +285,152 @@ describe('SettingsView JSON import list validation', () => {
   });
 });
 
+describe('SettingsView JSON import list strategy', () => {
+  const makeList = (id: string, name: string, kind: string, order: number, ts: number) => ({
+    id,
+    name,
+    kind,
+    color: 'accent',
+    icon: 'list',
+    order,
+    archivedAt: null,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  const localList = {
+    ...makeList('shared-list', 'Local name', 'project', 0, 1),
+    kind: 'project' as const,
+  };
+  const backupLists = [
+    { ...makeList('shared-list', 'Backup name', 'area', 9, 2), color: '#445566' },
+    makeList('fresh-list', 'Fresh list', 'shopping', 1, 2),
+  ];
+
+  async function seedLocalList(): Promise<void> {
+    await db.lists.clear();
+    await listRepo.create({ ...localList });
+  }
+
+  function backupItem(id: string, title: string, listId: string | null) {
+    return { ...createItem({ kind: 'task', title, listId }), id };
+  }
+
+  function setPayload(items: ReturnType<typeof backupItem>[]): void {
+    picked.file = new File(['backup.json'], 'backup.json', { type: 'application/json' });
+    picked.readText = JSON.stringify({
+      app: 'eisenmatrix',
+      version: 2,
+      items,
+      lists: backupLists,
+    });
+  }
+
+  async function setStrategy(host: HTMLElement, value: string): Promise<void> {
+    const select = Array.from(host.querySelectorAll('select')).find((el) =>
+      Array.from(el.options).some((option) => option.value === 'overwrite'),
+    );
+    expect(select).toBeDefined();
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setter.call(select, value);
+      select!.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  }
+
+  it('under skip leaves a same-id local list untouched, creates new lists, and reports lists skipped', async () => {
+    await seedLocalList();
+    setPayload([backupItem('in-fresh', 'In fresh', 'fresh-list')]);
+    const mounted = await mountSettings();
+    await drain();
+    await clickImportJSON(mounted.host);
+
+    await vi.waitFor(() => expect(messages()).toContain('Backup imported'));
+    await vi.waitFor(() => expect(mounted.host.textContent).toContain('Import complete'));
+    await drain();
+
+    const lists = await listRepo.all();
+    const shared = lists.find((list) => list.id === 'shared-list');
+    expect(shared).toMatchObject({ name: 'Local name', kind: 'project', order: 0 });
+    expect(lists.map((list) => list.id).sort()).toEqual(['fresh-list', 'shared-list']);
+    expect(mounted.host.textContent).toContain('lists skipped 1');
+    expect(mounted.host.textContent).toContain('lists imported 1');
+    const items = await itemRepo.all();
+    expect(items).toHaveLength(1);
+    expect(items[0].listId).toBe('fresh-list');
+    expect(lists.map((list) => list.id)).toContain(items[0].listId);
+    await unmount(mounted);
+  });
+
+  it('under overwrite replaces a same-id local list', async () => {
+    await seedLocalList();
+    setPayload([backupItem('in-shared', 'In shared', 'shared-list')]);
+    const mounted = await mountSettings();
+    await drain();
+    await setStrategy(mounted.host, 'overwrite');
+    await clickImportJSON(mounted.host);
+
+    await vi.waitFor(() => expect(messages()).toContain('Backup imported'));
+    await vi.waitFor(() => expect(mounted.host.textContent).toContain('Import complete'));
+    await drain();
+
+    const lists = await listRepo.all();
+    const shared = lists.find((list) => list.id === 'shared-list');
+    expect(shared).toMatchObject({ name: 'Backup name', kind: 'area', order: 9 });
+    expect(mounted.host.textContent).toContain('lists overwritten 1');
+    expect(mounted.host.textContent).toContain('lists imported 2');
+    await unmount(mounted);
+  });
+
+  it('persists lists before items so imported items resolve their listId', async () => {
+    await seedLocalList();
+    setPayload([backupItem('in-fresh', 'In fresh', 'fresh-list')]);
+    const listCreate = vi.spyOn(listRepo, 'createMany');
+    const itemCreate = vi.spyOn(itemRepo, 'createMany');
+    const mounted = await mountSettings();
+    await drain();
+    await clickImportJSON(mounted.host);
+
+    await vi.waitFor(() => expect(messages()).toContain('Backup imported'));
+    await drain();
+
+    expect(listCreate).toHaveBeenCalled();
+    expect(itemCreate).toHaveBeenCalled();
+    expect(listCreate.mock.invocationCallOrder[0]).toBeLessThan(
+      itemCreate.mock.invocationCallOrder[0],
+    );
+    const listIds = new Set((await listRepo.all()).map((list) => list.id));
+    for (const imported of await itemRepo.all()) {
+      if (imported.listId) expect(listIds.has(imported.listId)).toBe(true);
+    }
+    await unmount(mounted);
+  });
+
+  it('under duplicate keeps the local list, creates a copy, and repoints imported items at the copy', async () => {
+    await seedLocalList();
+    setPayload([backupItem('in-shared', 'In shared', 'shared-list')]);
+    const mounted = await mountSettings();
+    await drain();
+    await setStrategy(mounted.host, 'duplicate');
+    await clickImportJSON(mounted.host);
+
+    await vi.waitFor(() => expect(messages()).toContain('Backup imported'));
+    await vi.waitFor(() => expect(mounted.host.textContent).toContain('Import complete'));
+    await drain();
+
+    const lists = await listRepo.all();
+    const local = lists.find((list) => list.id === 'shared-list');
+    expect(local).toMatchObject({ name: 'Local name', kind: 'project', order: 0 });
+    const copy = lists.find((list) => list.name === 'Backup name');
+    expect(copy).toBeDefined();
+    expect(copy!.id).not.toBe('shared-list');
+    expect(mounted.host.textContent).toContain('lists duplicated 1');
+    const items = await itemRepo.all();
+    expect(items).toHaveLength(1);
+    expect(items[0].listId).toBe(copy!.id);
+    await unmount(mounted);
+  });
+});
+
 describe('SettingsView import size and count guards', () => {
   const oversizedFile = { size: MAX_IMPORT_BYTES + 1024 * 1024, name: 'big.json' } as File;
 

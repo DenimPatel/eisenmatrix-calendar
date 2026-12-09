@@ -170,6 +170,55 @@ export function mergeImportedItems(
   return { toPut, skipped, overwritten, duplicated };
 }
 
+export interface MergeListsResult {
+  toPut: List[];
+  skipped: number;
+  overwritten: number;
+  duplicated: number;
+  /** Original list id -> new id for lists duplicated under the duplicate strategy. */
+  idMap: Map<string, string>;
+}
+
+/** Resolve an import against existing lists by id, mirroring {@link mergeImportedItems}. */
+export function mergeImportedLists(
+  existing: List[],
+  incoming: List[],
+  strategy: ImportStrategy,
+): MergeListsResult {
+  const existingIds = new Set(existing.map((list) => list.id));
+  const toPut: List[] = [];
+  let skipped = 0;
+  let overwritten = 0;
+  let duplicated = 0;
+
+  const idMap = new Map<string, string>();
+  if (strategy === 'duplicate') {
+    for (const list of incoming) {
+      if (existingIds.has(list.id) && !idMap.has(list.id)) idMap.set(list.id, newId());
+    }
+  }
+
+  for (const list of incoming) {
+    if (existingIds.has(list.id)) {
+      if (strategy === 'skip') {
+        skipped++;
+        continue;
+      }
+      if (strategy === 'overwrite') {
+        overwritten++;
+        toPut.push(list);
+        continue;
+      }
+      duplicated++;
+      toPut.push({ ...list, id: idMap.get(list.id) ?? newId() });
+      continue;
+    }
+    toPut.push(list);
+  }
+
+  return { toPut, skipped, overwritten, duplicated, idMap };
+}
+
 export function downloadFile(filename: string, content: string | Blob, mime = 'text/plain'): void {
   const blob =
     typeof content === 'string' ? new Blob([content], { type: `${mime};charset=utf-8` }) : content;
