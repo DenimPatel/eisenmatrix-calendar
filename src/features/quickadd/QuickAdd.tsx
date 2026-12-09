@@ -71,25 +71,35 @@ export function QuickAdd() {
     item.start = time ? `${dateKey}T${time}` : dateKey;
     item.dueAt = item.start;
 
-    if (parsed.listName) {
-      const existing = lists.find((l) => l.name.toLowerCase() === parsed.listName!.toLowerCase());
-      if (existing) item.listId = existing.id;
-      else {
-        await listRepo.create({
-          id: newId(),
-          name: parsed.listName,
-          kind: parsed.kind === 'shopping' ? 'shopping' : 'project',
-          color: 'accent',
-          icon: 'list',
-          order: lists.length,
-          archivedAt: null,
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
-        });
+    try {
+      if (parsed.listName) {
+        const existing = lists.find((l) => l.name.toLowerCase() === parsed.listName!.toLowerCase());
+        if (existing) item.listId = existing.id;
+        else {
+          const listId = newId();
+          await listRepo.create({
+            id: listId,
+            name: parsed.listName,
+            kind: effectiveKind === 'shopping' ? 'shopping' : 'project',
+            color: 'accent',
+            icon: 'list',
+            order: lists.length,
+            archivedAt: null,
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          });
+          item.listId = listId;
+        }
       }
-    }
 
-    await createItemPersisted(item);
+      await createItemPersisted(item);
+    } catch (error) {
+      pushToast({
+        message: `Couldn’t add “${item.title}”: ${error instanceof Error ? error.message : String(error)}`,
+        tone: 'error',
+      });
+      return;
+    }
     pushToast({ message: `Added “${item.title}”`, tone: 'success' });
     reset();
     setOpen(false);

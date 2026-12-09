@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QuickAdd } from './QuickAdd';
 import { db } from '@/db/schema';
+import { itemRepo, listRepo } from '@/db/repository';
 import { useUiStore } from '@/store/useUiStore';
 
 declare global {
@@ -33,6 +34,40 @@ async function mountQuickAdd() {
   };
 }
 
+const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+
+async function typeQuickAdd(host: HTMLElement, text: string) {
+  const input = host.querySelector('input') as HTMLInputElement;
+  await act(async () => {
+    inputSetter.call(input, text);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+async function setQuickAddKind(host: HTMLElement, kind: string) {
+  const select = host.querySelector('select') as HTMLSelectElement;
+  await act(async () => {
+    select.value = kind;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
+async function clickAdd(host: HTMLElement) {
+  const add = Array.from(host.querySelectorAll('button')).find(
+    (button) => button.textContent?.trim() === 'Add',
+  ) as HTMLButtonElement;
+  await act(async () => {
+    add.click();
+  });
+  await flushDb();
+}
+
+async function flushDb(ms = 80) {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  });
+}
+
 beforeEach(async () => {
   await db.items.clear();
   await db.lists.clear();
@@ -40,6 +75,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   document.body.innerHTML = '';
 });
 
@@ -354,6 +390,104 @@ describe('QuickAdd', () => {
       (match) => Number(match[1]) < 32,
     );
     expect(tooNarrow).toBe(false);
+
+    await mounted.unmount();
+  });
+
+  it('assigns a newly created list to the item', async () => {
+    useUiStore.setState({ quickAddOpen: true });
+    const mounted = await mountQuickAdd();
+
+    await typeQuickAdd(mounted.host, 'buy milk #groceries');
+    await clickAdd(mounted.host);
+
+    const lists = await db.lists.toArray();
+    expect(lists).toHaveLength(1);
+    expect(lists[0]).toMatchObject({ name: 'Groceries', kind: 'shopping' });
+    const items = await db.items.toArray();
+    expect(items).toHaveLength(1);
+    expect(items[0].kind).toBe('shopping');
+    expect(items[0].listId).toBe(lists[0].id);
+
+    await mounted.unmount();
+  });
+
+  it('creates a shopping list when the kind is overridden to shopping', async () => {
+    useUiStore.setState({ quickAddOpen: true });
+    const mounted = await mountQuickAdd();
+
+    await typeQuickAdd(mounted.host, 'task: milk #groceries');
+    await setQuickAddKind(mounted.host, 'shopping');
+    await clickAdd(mounted.host);
+
+    const lists = await db.lists.toArray();
+    expect(lists).toHaveLength(1);
+    expect(lists[0].kind).toBe('shopping');
+    const items = await db.items.toArray();
+    expect(items).toHaveLength(1);
+    expect(items[0].kind).toBe('shopping');
+    expect(items[0].listId).toBe(lists[0].id);
+
+    await mounted.unmount();
+  });
+
+  it('assigns an existing list without creating or re-kinding it', async () => {
+    await db.lists.put({
+      id: 'existing-list',
+      name: 'Groceries',
+      kind: 'project',
+      color: 'accent',
+      icon: 'list',
+      order: 0,
+      archivedAt: null,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+    useUiStore.setState({ quickAddOpen: true });
+    const mounted = await mountQuickAdd();
+    await flushDb();
+
+    await typeQuickAdd(mounted.host, 'task: milk #groceries');
+    await setQuickAddKind(mounted.host, 'shopping');
+    await clickAdd(mounted.host);
+
+    const lists = await db.lists.toArray();
+    expect(lists).toHaveLength(1);
+    expect(lists[0]).toMatchObject({ id: 'existing-list', kind: 'project' });
+    const items = await db.items.toArray();
+    expect(items).toHaveLength(1);
+    expect(items[0].kind).toBe('shopping');
+    expect(items[0].listId).toBe('existing-list');
+
+    await mounted.unmount();
+  });
+
+  it('shows an error toast and keeps the dialog and input when persistence fails', async () => {
+    useUiStore.setState({ quickAddOpen: true, toasts: [] });
+    const mounted = await mountQuickAdd();
+
+    await typeQuickAdd(mounted.host, 'buy milk #groceries');
+    vi.spyOn(listRepo, 'create').mockRejectedValueOnce(new Error('list boom'));
+    await clickAdd(mounted.host);
+
+    expect(useUiStore.getState().toasts.some((t) => t.tone === 'error')).toBe(true);
+    expect(useUiStore.getState().quickAddOpen).toBe(true);
+    expect((mounted.host.querySelector('input') as HTMLInputElement).value).toBe(
+      'buy milk #groceries',
+    );
+    expect(await db.items.count()).toBe(0);
+
+    // The second failure source: item persistence after the list was created.
+    useUiStore.setState({ toasts: [] });
+    vi.spyOn(itemRepo, 'create').mockRejectedValueOnce(new Error('item boom'));
+    await clickAdd(mounted.host);
+
+    expect(useUiStore.getState().toasts.some((t) => t.tone === 'error')).toBe(true);
+    expect(useUiStore.getState().quickAddOpen).toBe(true);
+    expect((mounted.host.querySelector('input') as HTMLInputElement).value).toBe(
+      'buy milk #groceries',
+    );
+    expect(await db.items.count()).toBe(0);
 
     await mounted.unmount();
   });
