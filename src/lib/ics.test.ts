@@ -107,6 +107,37 @@ describe('ics', () => {
     expect(ics).toContain('SUMMARY:Sync\\, daily\\; standup');
   });
 
+  it('exports a timeOfDay reminder as an absolute UTC trigger, not midnight', () => {
+    const item = createItem({
+      kind: 'task',
+      title: 'Water plants',
+      start: '2026-12-07',
+      allDay: true,
+    });
+    item.reminders = [{ id: 'r1', timeOfDay: '18:30' }];
+    const lines = itemsToICS([item]).split('\r\n');
+    // 18:30 local on 2026-12-07, formatted in UTC via the same `stamp` helper as DTSTAMP.
+    const expected = new Date(2026, 11, 7, 18, 30, 0, 0);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const stamp = `${expected.getUTCFullYear()}${pad(expected.getUTCMonth() + 1)}${pad(
+      expected.getUTCDate(),
+    )}T${pad(expected.getUTCHours())}${pad(expected.getUTCMinutes())}00Z`;
+    expect(lines).toContain(`TRIGGER;VALUE=DATE-TIME:${stamp}`);
+    expect(lines).not.toContain('TRIGGER:PT0M');
+  });
+
+  it('falls back to PT0M for a malformed timeOfDay without throwing', () => {
+    const item = createItem({
+      kind: 'task',
+      title: 'Water plants',
+      start: '2026-12-07',
+      allDay: true,
+    });
+    item.reminders = [{ id: 'r1', timeOfDay: 'half past six' }];
+    const lines = itemsToICS([item]).split('\r\n');
+    expect(lines).toContain('TRIGGER:PT0M');
+  });
+
   it('exports all-day items as VALUE=DATE and skips notes/shopping', () => {
     const task = createItem({ kind: 'task', title: 'Pay rent', start: '2024-05-05', allDay: true });
     const note = createItem({ kind: 'note', title: 'Idea' });
