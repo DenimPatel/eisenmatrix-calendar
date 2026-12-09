@@ -4,7 +4,16 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { SettingsView } from './SettingsView';
 import { db } from '@/db/schema';
-import { itemRepo, settingsRepo } from '@/db/repository';
+import {
+  backupRepo,
+  itemRepo,
+  listRepo,
+  reminderFailureRepo,
+  reminderLogRepo,
+  resetRepo,
+  settingsRepo,
+} from '@/db/repository';
+import { createItem } from '@/domain/itemFactory';
 import { useUiStore } from '@/store/useUiStore';
 import { DEFAULT_SETTINGS, type AppSettings } from '@/types';
 import { LEGACY_MIGRATION_KEY, LEGACY_MIGRATION_VERSION } from '@/db/migrations/legacyTasks';
@@ -443,5 +452,123 @@ describe('SettingsView device notifications', () => {
     expect(notificationsSwitch(mounted.host).getAttribute('aria-checked')).toBe('true');
     expect(messages()).not.toContain('Device notifications stay off without browser permission');
     await unmount(mounted);
+  });
+});
+
+describe('SettingsView reset all data', () => {
+  function buttonByText(host: HTMLElement, text: string): HTMLButtonElement {
+    const button = Array.from(host.querySelectorAll('button')).find(
+      (el) => el.textContent?.trim() === text,
+    );
+    expect(button).toBeDefined();
+    return button!;
+  }
+
+  async function seedAll(): Promise<void> {
+    await Promise.all([
+      db.lists.clear(),
+      db.reminderLog.clear(),
+      db.reminderFailures.clear(),
+      db.settings.clear(),
+      db.backups.clear(),
+    ]);
+    await itemRepo.create(createItem({ kind: 'task', title: 'Reset me' }));
+    await listRepo.create({
+      id: 'reset-list',
+      name: 'Reset list',
+      kind: 'project',
+      color: 'accent',
+      icon: 'list',
+      order: 0,
+      archivedAt: null,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    await reminderLogRepo.record('reset-item', '2024-01-01');
+    await reminderFailureRepo.record({
+      itemId: 'reset-item',
+      dedupeKey: '2024-01-01::r1',
+      occKey: '2024-01-01',
+      title: 'Reset me',
+    });
+    await settingsRepo.set('app', { ...DEFAULT_SETTINGS });
+    await backupRepo.add('manual', '{}', 1_000);
+  }
+
+  async function counts(): Promise<Record<string, number>> {
+    return {
+      items: await db.items.count(),
+      lists: await db.lists.count(),
+      reminderLog: await db.reminderLog.count(),
+      reminderFailures: await db.reminderFailures.count(),
+      settings: await db.settings.count(),
+      backups: await db.backups.count(),
+    };
+  }
+
+  async function confirmReset(host: HTMLElement): Promise<void> {
+    await act(async () => {
+      buttonByText(host, 'Reset all data').click();
+    });
+    await drain();
+    await act(async () => {
+      buttonByText(host, 'Delete everything').click();
+    });
+  }
+
+  it('clears items, lists and reminder tables but keeps settings and backups', async () => {
+    await seedAll();
+    const mounted = await mountSettings();
+    await drain();
+
+    await confirmReset(mounted.host);
+
+    await vi.waitFor(() => expect(messages()).toContain('All data cleared'));
+    await drain();
+    expect(await counts()).toEqual({
+      items: 0,
+      lists: 0,
+      reminderLog: 0,
+      reminderFailures: 0,
+      settings: 1,
+      backups: 1,
+    });
+    expect(tones()).toEqual(['info']);
+    expect(mounted.host.textContent).not.toContain('Reset all data?');
+    await unmount(mounted);
+  });
+
+  it('shows an error toast, keeps the dialog open and rejects nothing when reset fails', async () => {
+    await seedAll();
+    vi.spyOn(resetRepo, 'clearUserData').mockRejectedValue(new Error('database is closed'));
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+
+    try {
+      const mounted = await mountSettings();
+      await drain();
+
+      await confirmReset(mounted.host);
+
+      await vi.waitFor(() => expect(messages()).toEqual(['Reset failed: database is closed']));
+      await drain();
+
+      expect(tones()).toEqual(['error']);
+      expect(messages()).not.toContain('All data cleared');
+      expect(mounted.host.textContent).toContain('Reset all data?');
+      expect(await counts()).toEqual({
+        items: 1,
+        lists: 1,
+        reminderLog: 1,
+        reminderFailures: 1,
+        settings: 1,
+        backups: 1,
+      });
+      expect(unhandled).toEqual([]);
+      await unmount(mounted);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 });
