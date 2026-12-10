@@ -397,7 +397,9 @@ export function SettingsView() {
         <div className="flex items-center justify-between">
           <div className="text-sm">
             <div className="text-fg">Daily digest</div>
-            <div className="text-xs text-muted">Overdue items, today's agenda, bills, habits.</div>
+            <div className="text-xs text-muted">
+              Pending today, overdue items, bills due in next 7 days, and habits left today.
+            </div>
           </div>
           <div className="flex items-center gap-2">
             <input
