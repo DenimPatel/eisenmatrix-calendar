@@ -67,6 +67,23 @@ function buttonByText(host: HTMLElement, text: string): HTMLButtonElement | unde
   );
 }
 
+function buttonByLabel(host: HTMLElement, label: string): HTMLButtonElement | undefined {
+  return Array.from(host.querySelectorAll('button')).find(
+    (button) => button.getAttribute('aria-label') === label,
+  );
+}
+
+async function waitForStoredQuantity(id: string, qty: number): Promise<void> {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    const row = await itemRepo.get(id);
+    if (row?.kind === 'shopping' && row.data.quantity === qty) return;
+  }
+  throw new Error(`stored quantity for ${id} did not become ${qty}`);
+}
+
 function listFilter(host: HTMLElement): HTMLSelectElement {
   const select = Array.from(host.querySelectorAll('select')).find(
     (el) => el.getAttribute('aria-label') === 'Filter by list',
@@ -295,6 +312,63 @@ describe('ShoppingView inline add merge', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].kind === 'shopping' && rows[0].data.quantity).toBe(2);
     expect(useUiStore.getState().toasts.some((t) => t.actionLabel === 'Undo')).toBe(true);
+    await unmount(mounted);
+  });
+});
+
+describe('ShoppingView inline quantity stepper', () => {
+  async function seedShopping(title: string, quantity: number) {
+    const item = createItem({
+      kind: 'shopping',
+      title,
+      data: { quantity, unit: 'L', purchased: false },
+    });
+    await itemRepo.create(item);
+    return item;
+  }
+
+  it('flanks qty+unit with 44px per-item labelled buttons; +/- change stored qty', async () => {
+    const yogurt = await seedShopping('Yogurt', 1);
+    const mounted = await mountShopping();
+    await waitForText(mounted.host, 'Yogurt');
+    const dec = buttonByLabel(mounted.host, 'Decrease quantity of Yogurt by 1');
+    const inc = buttonByLabel(mounted.host, 'Increase quantity of Yogurt by 1');
+    expect(dec).toBeDefined();
+    expect(inc).toBeDefined();
+    for (const btn of [dec!, inc!]) {
+      expect(btn.className).toContain('h-11');
+      expect(btn.className).toContain('w-11');
+    }
+    await act(async () => {
+      inc!.click();
+    });
+    await waitForStoredQuantity(yogurt.id, 2);
+    await act(async () => {
+      dec!.click();
+    });
+    await waitForStoredQuantity(yogurt.id, 1);
+    await unmount(mounted);
+  });
+
+  it('rapid taps accumulate from the stored row and clamp at 0', async () => {
+    const cheese = await seedShopping('Cheese', 1);
+    const mounted = await mountShopping();
+    await waitForText(mounted.host, 'Cheese');
+    const inc = buttonByLabel(mounted.host, 'Increase quantity of Cheese by 1')!;
+    const dec = buttonByLabel(mounted.host, 'Decrease quantity of Cheese by 1')!;
+    // Synchronous taps: both handlers fire before the stored row rerenders.
+    await act(async () => {
+      inc.click();
+      inc.click();
+    });
+    await waitForStoredQuantity(cheese.id, 3);
+    // Three stale-enabled taps from 1 would go negative without the clamp.
+    await act(async () => {
+      dec.click();
+      dec.click();
+      dec.click();
+    });
+    await waitForStoredQuantity(cheese.id, 0);
     await unmount(mounted);
   });
 });

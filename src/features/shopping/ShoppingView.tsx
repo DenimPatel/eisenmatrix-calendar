@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { Plus, ShoppingCart, Trash2 } from 'lucide-react';
+import { Minus, Plus, ShoppingCart, Trash2 } from 'lucide-react';
 import { useItems, useLists } from '@/hooks/useData';
 import { useUiStore } from '@/store/useUiStore';
 import { Button } from '@/components/ui/Button';
@@ -7,7 +7,12 @@ import { Dialog } from '@/components/ui/Dialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Checkbox, Field, Select } from '@/components/ui/Form';
 import { createItem } from '@/domain/itemFactory';
-import { addShoppingItem, deleteItems, patchItem } from '@/domain/itemActions';
+import {
+  addShoppingItem,
+  adjustShoppingQuantity,
+  deleteItems,
+  patchItem,
+} from '@/domain/itemActions';
 import { listRepo } from '@/db/repository';
 import { newId } from '@/lib/id';
 import { cn } from '@/lib/cn';
@@ -182,6 +187,7 @@ export function ShoppingView() {
               <div className="space-y-1">
                 {aisleItems.map((item) => {
                   const data = item.data;
+                  const qty = Number.isFinite(data.quantity) ? data.quantity : 1;
                   return (
                     <div key={item.id} className="flex items-center gap-2 rounded-lg px-1 py-1.5">
                       <Checkbox
@@ -198,13 +204,32 @@ export function ShoppingView() {
                         )}
                       >
                         {item.title}
-                        {data.quantity ? (
-                          <span className="ml-1 text-xs text-muted">
-                            {data.quantity}
-                            {data.unit ? ` ${data.unit}` : ''}
-                          </span>
-                        ) : null}
                       </button>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Button
+                          variant="outline"
+                          size="icon"
+                          className="h-11 w-11"
+                          aria-label={`Decrease quantity of ${item.title} by 1`}
+                          disabled={qty <= 0}
+                          onClick={() => void adjustShoppingQuantity(item.id, -1)}
+                        >
+                          <Minus size={16} />
+                        </Button>
+                        <span className="min-w-8 text-center text-sm text-fg">
+                          {qty}
+                          {data.unit ? ` ${data.unit}` : ''}
+                        </span>
+                        <Button
+                          variant="outline"
+                          size="icon"
+                          className="h-11 w-11"
+                          aria-label={`Increase quantity of ${item.title} by 1`}
+                          onClick={() => void adjustShoppingQuantity(item.id, 1)}
+                        >
+                          <Plus size={16} />
+                        </Button>
+                      </div>
                       {data.estPrice != null && (
                         <span className="text-xs text-muted">${data.estPrice.toFixed(2)}</span>
                       )}

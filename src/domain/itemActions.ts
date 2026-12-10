@@ -509,6 +509,22 @@ export async function adjustNumericGoalCurrent(id: string, delta: number) {
   return Number.isFinite(delta) ? patchNumericGoal(id, (c) => Math.max(0, c + delta)) : undefined;
 }
 
+/** Adjust shopping quantity from the stored row (atomic, clamped ≥0), so rapid taps compose. */
+export async function adjustShoppingQuantity(id: string, delta: number) {
+  if (!Number.isFinite(delta) || delta === 0) return undefined;
+  return patchItemAtomic(
+    id,
+    (stored) => {
+      if (stored.kind !== 'shopping') return null;
+      const current = Number.isFinite(stored.data.quantity) ? stored.data.quantity : 1;
+      const quantity = Math.max(0, current + delta);
+      if (quantity === current) return null;
+      return { data: { ...stored.data, quantity }, history: stored.history.slice(-MAX_HISTORY) };
+    },
+    { silent: true },
+  );
+}
+
 export async function updateOccurrence(
   item: Item,
   occKey: string,
