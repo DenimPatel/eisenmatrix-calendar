@@ -24,6 +24,7 @@ import {
   deleteItems,
   moveItems,
   restoreItems,
+  toggleDone,
 } from '@/domain/itemActions';
 import { listRepo } from '@/db/repository';
 import { newId } from '@/lib/id';
@@ -430,10 +431,26 @@ export function ListView() {
                         aria-label={`Select ${item.title}`}
                       />
                     </span>
-                    <div role="cell" className="min-w-0">
+                    <div role="cell" className="flex min-w-0 items-center gap-1">
                       <button
                         type="button"
-                        className="block w-full text-left"
+                        aria-label={
+                          item.status === 'done'
+                            ? `Mark ${item.title || 'Untitled'} not done`
+                            : `Mark ${item.title || 'Untitled'} done`
+                        }
+                        aria-pressed={item.status === 'done'}
+                        onClick={() => void toggleDone(item)}
+                        className={cn(
+                          'flex h-11 w-11 shrink-0 items-center justify-center rounded-full motion-safe:transition-colors',
+                          item.status === 'done' ? 'text-accent' : 'text-muted hover:text-accent',
+                        )}
+                      >
+                        <CheckCircle2 size={20} />
+                      </button>
+                      <button
+                        type="button"
+                        className="block min-w-0 flex-1 text-left"
                         onClick={() => openEditor(item)}
                       >
                         <div

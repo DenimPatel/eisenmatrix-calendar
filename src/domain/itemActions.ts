@@ -183,7 +183,13 @@ export async function saveItem(item: Item, options?: { silent?: boolean }): Prom
 export async function patchItem(
   id: string,
   patch: ItemPatch,
-  options?: { silent?: boolean; undoLabel?: string; trackHistory?: boolean; trackUndo?: boolean },
+  options?: {
+    silent?: boolean;
+    undoLabel?: string;
+    undoToast?: string;
+    trackHistory?: boolean;
+    trackUndo?: boolean;
+  },
 ): Promise<Item | undefined> {
   // The read, the history append, the merge and the write run in one transaction, so a concurrent
   // write to the same row cannot be dropped or leave this patch's history based on a stale row.
@@ -197,19 +203,21 @@ export async function patchItem(
     return next;
   });
   if (!result) return undefined;
+  let undoId: string | undefined;
   if (options?.trackUndo !== false) {
-    pushUndo(options?.undoLabel ?? `Change “${result.before.title}”`, async () => {
+    undoId = pushUndo(options?.undoLabel ?? `Change “${result.before.title}”`, async () => {
       await itemRepo.create(result.before);
     });
   }
-  if (!options?.silent) toast('Updated', 'success');
+  if (options?.undoToast && undoId) toastWithUndo(options.undoToast, undoId);
+  else if (!options?.silent) toast('Updated', 'success');
   return result.after;
 }
 
 async function patchItemAtomic(
   id: string,
   build: (existing: Item) => ItemPatch | null,
-  options?: { silent?: boolean; undoLabel?: string },
+  options?: { silent?: boolean; undoLabel?: string; undoToast?: string },
 ): Promise<Item | undefined> {
   const result = await itemRepo.updateAtomic(id, (existing) => {
     const patch = build(existing);
@@ -217,10 +225,11 @@ async function patchItemAtomic(
     return { ...patch, history: patch.history ?? appendHistory(existing, patch) };
   });
   if (!result) return undefined;
-  pushUndo(options?.undoLabel ?? `Change “${result.before.title}”`, async () => {
+  const undoId = pushUndo(options?.undoLabel ?? `Change “${result.before.title}”`, async () => {
     await itemRepo.create(result.before);
   });
-  if (!options?.silent) toast('Updated', 'success');
+  if (options?.undoToast) toastWithUndo(options.undoToast, undoId);
+  else if (!options?.silent) toast('Updated', 'success');
   return result.after;
 }
 
@@ -399,6 +408,12 @@ export async function setStatus(
   occKey?: string | null,
 ): Promise<void> {
   const timestamp = Date.now();
+  const undoToast =
+    status === 'done'
+      ? `Completed “${item.title || 'Untitled'}”`
+      : status === 'todo'
+        ? `Reopened “${item.title || 'Untitled'}”`
+        : undefined;
   if (occKey) {
     // One occurrence's status lives in `item.occurrences` — the map `toggleDone` writes — so
     // the card checkbox, `resolveOccurrenceStatus` and the stored state always agree. A habit's
@@ -418,7 +433,7 @@ export async function setStatus(
         if (derived) Object.assign(patch, derived);
         return patch;
       },
-      { silent: true },
+      { silent: true, undoToast },
     );
     return;
   }
@@ -432,7 +447,7 @@ export async function setStatus(
       if (derived) Object.assign(patch, derived);
       return patch;
     },
-    { silent: true },
+    { silent: true, undoToast },
   );
 }
 

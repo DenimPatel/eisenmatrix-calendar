@@ -127,6 +127,7 @@ describe('ItemCard completion toggle target', () => {
     const circle = toggle!.querySelector('span');
     expect(circle?.className).toContain('h-4');
     expect(circle?.className).toContain('w-4');
+    expect(circle?.className).toContain('motion-safe:transition-colors');
 
     await unmount(mounted);
   });

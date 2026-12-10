@@ -372,3 +372,49 @@ describe('ShoppingView inline quantity stepper', () => {
     await unmount(mounted);
   });
 });
+
+describe('ShoppingView purchase undo toast (#174)', () => {
+  it('shows Undo on purchase and unpurchase, and the toast restores the prior state', async () => {
+    const milk = createItem({
+      kind: 'shopping',
+      title: 'Milk',
+      data: { quantity: 1, purchased: false },
+    });
+    await itemRepo.create(milk);
+    const mounted = await mountShopping();
+    await waitForText(mounted.host, 'Milk');
+    const box = () =>
+      mounted.host.querySelector<HTMLInputElement>('input[aria-label="Mark Milk purchased"]')!;
+
+    await act(async () => {
+      box().click();
+    });
+    await waitFor(
+      () => useUiStore.getState().toasts.some((t) => t.message === 'Purchased “Milk”'),
+      'purchase toast did not appear',
+    );
+    const purchasedToast = useUiStore.getState().toasts.at(-1)!;
+    expect(purchasedToast.actionLabel).toBe('Undo');
+    expect(useUiStore.getState().undoStack).toHaveLength(1);
+    const stored = (await itemRepo.get(milk.id))!;
+    expect(stored.kind === 'shopping' && stored.data.purchased).toBe(true);
+
+    await act(async () => {
+      box().click();
+    });
+    await waitFor(
+      () => useUiStore.getState().toasts.some((t) => t.message === 'Unpurchased “Milk”'),
+      'unpurchase toast did not appear',
+    );
+    expect(useUiStore.getState().undoStack).toHaveLength(2);
+    const unpurchasedToast = useUiStore.getState().toasts.at(-1)!;
+    expect(unpurchasedToast.actionLabel).toBe('Undo');
+
+    await act(async () => {
+      await unpurchasedToast.onAction?.();
+    });
+    const restored = (await itemRepo.get(milk.id))!;
+    expect(restored.kind === 'shopping' && restored.data.purchased).toBe(true);
+    await unmount(mounted);
+  });
+});

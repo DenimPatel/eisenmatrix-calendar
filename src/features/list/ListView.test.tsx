@@ -651,3 +651,54 @@ describe('ListView inline add', () => {
     await unmount(mounted);
   });
 });
+
+describe('ListView complete toggle (#174)', () => {
+  it('completes and uncompletes from a 44px toggle distinct from the selection checkbox', async () => {
+    const item = createItem({ kind: 'task', title: 'Toggle me' });
+    await itemRepo.create(item);
+    const mounted = await mountList();
+    await waitForRow(mounted.host, 'Toggle me');
+
+    const toggle = () =>
+      mounted.host.querySelector<HTMLButtonElement>('button[aria-label="Mark Toggle me done"]') ??
+      mounted.host.querySelector<HTMLButtonElement>(
+        'button[aria-label="Mark Toggle me not done"]',
+      )!;
+    const selection = mounted.host.querySelector<HTMLInputElement>(
+      'input[aria-label="Select Toggle me"]',
+    );
+    expect(selection).not.toBeNull();
+    expect(toggle()).not.toBeNull();
+    expect(toggle() as unknown as HTMLElement).not.toBe(selection);
+    expect(toggle().className).toContain('h-11');
+    expect(toggle().className).toContain('w-11');
+    expect(toggle().className).toContain('motion-safe:transition-colors');
+    expect(toggle().getAttribute('aria-pressed')).toBe('false');
+
+    await act(async () => {
+      toggle().click();
+    });
+    await waitFor(
+      () => useUiStore.getState().toasts.some((t) => t.message === 'Completed “Toggle me”'),
+      'complete toast did not appear',
+    );
+    expect((await itemRepo.get(item.id))!.status).toBe('done');
+    expect(useUiStore.getState().toasts.at(-1)?.actionLabel).toBe('Undo');
+    expect(useUiStore.getState().undoStack).toHaveLength(1);
+    await waitFor(
+      () => toggle().getAttribute('aria-pressed') === 'true',
+      'toggle did not flip to pressed',
+    );
+
+    await act(async () => {
+      toggle().click();
+    });
+    await waitFor(
+      () => useUiStore.getState().toasts.some((t) => t.message === 'Reopened “Toggle me”'),
+      'reopen toast did not appear',
+    );
+    expect((await itemRepo.get(item.id))!.status).toBe('todo');
+    expect(useUiStore.getState().undoStack).toHaveLength(2);
+    await unmount(mounted);
+  });
+});

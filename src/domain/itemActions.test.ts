@@ -666,6 +666,24 @@ describe('toggleDone (plain item)', () => {
     expect(await useUiStore.getState().undo()).toBe(true);
     expect(await itemRepo.get(item.id)).toEqual(before);
   });
+
+  it('shows an Undo toast on complete and uncomplete without double-pushing undo', async () => {
+    const item = createItem({ kind: 'task', title: 'Toast task' });
+    await itemRepo.create(item);
+    await toggleDone((await itemRepo.get(item.id))!);
+    expect(useUiStore.getState().undoStack).toHaveLength(1);
+    expect(useUiStore.getState().toasts.map((t) => [t.message, t.actionLabel])).toEqual([
+      ['Completed “Toast task”', 'Undo'],
+    ]);
+
+    await toggleDone((await itemRepo.get(item.id))!);
+    expect(useUiStore.getState().undoStack).toHaveLength(2);
+    const toast = useUiStore.getState().toasts.at(-1)!;
+    expect([toast.message, toast.actionLabel]).toEqual(['Reopened “Toast task”', 'Undo']);
+
+    await toast.onAction?.();
+    expect((await itemRepo.get(item.id))!.status).toBe('done');
+  });
 });
 
 describe('toggleDone (occurrence)', () => {
@@ -688,6 +706,15 @@ describe('toggleDone (occurrence)', () => {
 
     expect(await useUiStore.getState().undo()).toBe(true);
     expect(await itemRepo.get('s')).toEqual(before);
+  });
+
+  it('shows an Undo toast when an occurrence is completed', async () => {
+    await itemRepo.create(weeklyTask('s2'));
+    await toggleDone((await itemRepo.get('s2'))!, OCC);
+    expect(useUiStore.getState().undoStack).toHaveLength(1);
+    expect(useUiStore.getState().toasts.map((t) => [t.message, t.actionLabel])).toEqual([
+      ['Completed “Standup”', 'Undo'],
+    ]);
   });
 });
 

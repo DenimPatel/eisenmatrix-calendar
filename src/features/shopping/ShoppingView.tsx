@@ -62,7 +62,13 @@ export function ShoppingView() {
     await patchItem(
       item.id,
       { data: { ...item.data, purchased: !item.data.purchased } },
-      { silent: true, trackHistory: false },
+      {
+        silent: true,
+        trackHistory: false,
+        undoToast: item.data.purchased
+          ? `Unpurchased “${item.title}”`
+          : `Purchased “${item.title}”`,
+      },
     );
   };
 

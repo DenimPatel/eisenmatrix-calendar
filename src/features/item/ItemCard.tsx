@@ -85,7 +85,7 @@ export function ItemCard({
         >
           <span
             className={cn(
-              'flex h-4 w-4 items-center justify-center rounded-full border transition-colors',
+              'flex h-4 w-4 items-center justify-center rounded-full border motion-safe:transition-colors',
               done
                 ? 'border-emerald-500 bg-emerald-500 text-white'
                 : 'border-border group-hover/toggle:border-accent',
