@@ -81,6 +81,184 @@ describe('itemValidation occurrence overrides', () => {
   });
 });
 
+describe('itemValidation nested fields', () => {
+  const shapeOf = (input: unknown) => coerceItemShape(input);
+
+  describe('reminders', () => {
+    it('keeps finite trigger fields and drops unknown fields', () => {
+      const shape = shapeOf({
+        reminders: [
+          { id: 'r1', offsetMinutes: -10, label: 'soon', bogus: true },
+          { id: 'r2', timeOfDay: '18:30' },
+          { id: 'r3', absolute: 1765123200000 },
+        ],
+      });
+      expect(shape.reminders).toEqual([
+        { id: 'r1', offsetMinutes: -10, label: 'soon' },
+        { id: 'r2', timeOfDay: '18:30' },
+        { id: 'r3', absolute: 1765123200000 },
+      ]);
+    });
+
+    it('drops entries whose trigger fields carry the wrong type', () => {
+      const shape = shapeOf({
+        reminders: [
+          { id: 'r1', offsetMinutes: 'soon' },
+          { id: 'r2', absolute: 'tomorrow' },
+          { id: 'r3', offsetMinutes: Number.NaN },
+          { id: 'r4', absolute: Number.POSITIVE_INFINITY },
+          { id: 'r5', label: 'no trigger' },
+          'not an object',
+          null,
+        ],
+      });
+      expect(shape.reminders).toEqual([]);
+    });
+
+    it('keeps only the valid trigger fields of a mixed entry', () => {
+      const shape = shapeOf({
+        reminders: [{ id: 'r1', offsetMinutes: 'soon', timeOfDay: '09:00', absolute: 'x' }],
+      });
+      expect(shape.reminders).toEqual([{ id: 'r1', timeOfDay: '09:00' }]);
+    });
+
+    it('rejects malformed timeOfDay values', () => {
+      for (const timeOfDay of ['25:99', '9:00', '18:60', 'noon', 1830]) {
+        expect(shapeOf({ reminders: [{ id: 'r1', timeOfDay }] }).reminders).toEqual([]);
+      }
+      expect(shapeOf({ reminders: [{ id: 'r1', timeOfDay: '00:00' }] }).reminders).toEqual([
+        { id: 'r1', timeOfDay: '00:00' },
+      ]);
+      expect(shapeOf({ reminders: [{ id: 'r1', timeOfDay: '23:59' }] }).reminders).toEqual([
+        { id: 'r1', timeOfDay: '23:59' },
+      ]);
+    });
+
+    it('mints an id for a reminder that arrives without one', () => {
+      const shape = shapeOf({ reminders: [{ offsetMinutes: 5 }] });
+      expect(shape.reminders).toHaveLength(1);
+      expect(typeof shape.reminders[0].id).toBe('string');
+      expect(shape.reminders[0].id.trim()).not.toBe('');
+      expect(shape.reminders[0].offsetMinutes).toBe(5);
+    });
+
+    it('drops a non-string label', () => {
+      const shape = shapeOf({ reminders: [{ id: 'r1', offsetMinutes: 5, label: 42 }] });
+      expect(shape.reminders).toEqual([{ id: 'r1', offsetMinutes: 5 }]);
+    });
+
+    it('returns an empty array for a non-array reminders value', () => {
+      expect(shapeOf({ reminders: { id: 'r1' } }).reminders).toEqual([]);
+      expect(shapeOf({}).reminders).toEqual([]);
+    });
+  });
+
+  describe('checklist', () => {
+    it('keeps valid entries and drops unknown fields', () => {
+      const shape = shapeOf({
+        checklist: [
+          { id: 'c1', text: 'Draft', done: true, bogus: 1 },
+          { id: 'c2', text: 'Review', done: false },
+        ],
+      });
+      expect(shape.checklist).toEqual([
+        { id: 'c1', text: 'Draft', done: true },
+        { id: 'c2', text: 'Review', done: false },
+      ]);
+    });
+
+    it('coerces a non-boolean done to false', () => {
+      const shape = shapeOf({
+        checklist: [
+          { id: 'c1', text: 'a', done: 'yes' },
+          { id: 'c2', text: 'b', done: 1 },
+          { id: 'c3', text: 'c' },
+        ],
+      });
+      expect(shape.checklist).toEqual([
+        { id: 'c1', text: 'a', done: false },
+        { id: 'c2', text: 'b', done: false },
+        { id: 'c3', text: 'c', done: false },
+      ]);
+    });
+
+    it('drops entries without a string text or a non-empty string id', () => {
+      const shape = shapeOf({
+        checklist: [
+          { id: 'c1' },
+          { id: 'c2', text: 42 },
+          { text: 'no id' },
+          { id: '', text: 'blank id' },
+          { id: '   ', text: 'blank id' },
+          { id: 7, text: 'numeric id' },
+          'not an object',
+          null,
+        ],
+      });
+      expect(shape.checklist).toEqual([]);
+    });
+
+    it('returns an empty array for a non-array checklist value', () => {
+      expect(shapeOf({ checklist: { id: 'c1' } }).checklist).toEqual([]);
+      expect(shapeOf({}).checklist).toEqual([]);
+    });
+  });
+
+  describe('occurrences', () => {
+    it('keeps valid states and drops unknown fields', () => {
+      const shape = shapeOf({
+        occurrences: {
+          '2026-01-01': { status: 'done', completedAt: 123, notes: 'n', bogus: true },
+          '2026-01-02': { status: 'todo', completedAt: null },
+        },
+      });
+      expect(shape.occurrences).toEqual({
+        '2026-01-01': { status: 'done', completedAt: 123, notes: 'n' },
+        '2026-01-02': { status: 'todo', completedAt: null },
+      });
+    });
+
+    it('drops entries with an unknown status or a non-object entry', () => {
+      const shape = shapeOf({
+        occurrences: {
+          '2026-01-01': { status: 'bogus' },
+          '2026-01-02': { status: 'DONE' },
+          '2026-01-03': 'done',
+          '2026-01-04': null,
+        },
+      });
+      expect(shape.occurrences).toEqual({});
+    });
+
+    it('coerces a non-finite completedAt to null and drops a non-string notes', () => {
+      const shape = shapeOf({
+        occurrences: {
+          '2026-01-01': { status: 'done', completedAt: 'yesterday', notes: 42 },
+          '2026-01-02': { status: 'done', completedAt: Number.NaN },
+        },
+      });
+      expect(shape.occurrences).toEqual({
+        '2026-01-01': { status: 'done', completedAt: null },
+        '2026-01-02': { status: 'done', completedAt: null },
+      });
+    });
+
+    it('returns an empty map for a non-object occurrences value', () => {
+      expect(shapeOf({ occurrences: [1] }).occurrences).toEqual({});
+      expect(shapeOf({}).occurrences).toEqual({});
+    });
+  });
+
+  it('coerces the hostile import row from the issue at the seam', () => {
+    const shape = shapeOf({
+      reminders: [{ offsetMinutes: 'soon' }],
+      occurrences: { '2026-01-01': { status: 'bogus' } },
+    });
+    expect(shape.reminders).toEqual([]);
+    expect(shape.occurrences).toEqual({});
+  });
+});
+
 describe('itemFieldErrors', () => {
   it('flags a blank title and an end before start, and allows equal or missing ends', () => {
     expect(itemFieldErrors({ title: '  ', start: '2026-07-20', end: '2026-07-19' })).toEqual({

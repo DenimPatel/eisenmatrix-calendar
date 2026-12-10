@@ -1,4 +1,5 @@
 import { parseLocalDate } from './date';
+import { newId } from './id';
 import { ITEM_KINDS, ITEM_STATUSES } from '@/types';
 import type {
   ChecklistEntry,
@@ -9,6 +10,7 @@ import type {
   List,
   ListKind,
   OccurrenceOverride,
+  OccurrenceState,
   OccurrenceStatus,
   Priority,
   RecurrenceRule,
@@ -49,12 +51,103 @@ function asStringArray(value: unknown): string[] {
     : [];
 }
 
-function asObjectArray<T>(value: unknown): T[] {
-  return Array.isArray(value) ? (value.filter(isPlainObject) as T[]) : [];
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isTimeOfDay(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const match = /^(\d{2}):(\d{2})$/.exec(value);
+  if (!match) return false;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  return hours <= 23 && minutes <= 59;
+}
+
+/**
+ * Coerce one untrusted reminder entry field-by-field, mirroring
+ * `asOccurrenceOverride`: a trigger field is kept only when it carries the right
+ * type, unknown fields are dropped, and an entry with no usable trigger does not
+ * survive as a typed `Reminder`. A missing/blank `id` is minted so the entry
+ * stays addressable (reminder identity is keyed on `id` downstream).
+ */
+function asReminder(value: unknown): Reminder | null {
+  if (!isPlainObject(value)) return null;
+  const out: Reminder = {
+    id: typeof value.id === 'string' && value.id.trim() !== '' ? value.id : newId(),
+  };
+  if (isFiniteNumber(value.offsetMinutes)) out.offsetMinutes = value.offsetMinutes;
+  if (isTimeOfDay(value.timeOfDay)) out.timeOfDay = value.timeOfDay;
+  if (isFiniteNumber(value.absolute)) out.absolute = value.absolute;
+  if (typeof value.label === 'string') out.label = value.label;
+  if (
+    out.offsetMinutes === undefined &&
+    out.timeOfDay === undefined &&
+    out.absolute === undefined
+  ) {
+    return null;
+  }
+  return out;
+}
+
+function asReminders(value: unknown): Reminder[] {
+  if (!Array.isArray(value)) return [];
+  const out: Reminder[] = [];
+  for (const entry of value) {
+    const reminder = asReminder(entry);
+    if (reminder) out.push(reminder);
+  }
+  return out;
+}
+
+/**
+ * Coerce one untrusted checklist entry. An entry is dropped unless `text` is a
+ * string and `id` is a non-empty string; `done` is kept only when boolean,
+ * otherwise coerced to `false`; unknown fields are dropped.
+ */
+function asChecklistEntry(value: unknown): ChecklistEntry | null {
+  if (!isPlainObject(value)) return null;
+  if (typeof value.text !== 'string') return null;
+  if (typeof value.id !== 'string' || value.id.trim() === '') return null;
+  return { id: value.id, text: value.text, done: value.done === true };
+}
+
+function asChecklist(value: unknown): ChecklistEntry[] {
+  if (!Array.isArray(value)) return [];
+  const out: ChecklistEntry[] = [];
+  for (const entry of value) {
+    const checklistEntry = asChecklistEntry(entry);
+    if (checklistEntry) out.push(checklistEntry);
+  }
+  return out;
+}
+
+/**
+ * Coerce one untrusted occurrence-state entry. `status` must be a known
+ * `OccurrenceStatus` (an unknown one drops the entry, mirroring
+ * `asOccurrenceOverride`); `completedAt` is kept only when a finite number,
+ * otherwise `null`; `notes` is kept only when a string; unknown fields are
+ * dropped.
+ */
+function asOccurrenceState(value: unknown): OccurrenceState | null {
+  if (!isPlainObject(value)) return null;
+  if (!isOccurrenceStatus(value.status)) return null;
+  const out: OccurrenceState = {
+    status: value.status,
+    completedAt: isFiniteNumber(value.completedAt) ? value.completedAt : null,
+  };
+  if (typeof value.notes === 'string') out.notes = value.notes;
+  return out;
 }
 
 function asOccurrences(value: unknown): Item['occurrences'] {
-  return isPlainObject(value) ? (value as Item['occurrences']) : {};
+  if (!isPlainObject(value)) return {};
+  const out: Item['occurrences'] = {};
+  for (const [key, entry] of Object.entries(value)) {
+    const state = asOccurrenceState(entry);
+    if (state) out[key] = state;
+  }
+  return out;
 }
 
 function asNumberArray(value: unknown): number[] {
@@ -173,9 +266,9 @@ export function coerceItemShape(input: unknown): ItemShape {
     status: isItemStatus(source.status) ? source.status : 'todo',
     urgency: asPriority(source.urgency),
     importance: asPriority(source.importance),
-    reminders: asObjectArray<Reminder>(source.reminders),
+    reminders: asReminders(source.reminders),
     tags: asStringArray(source.tags),
-    checklist: asObjectArray<ChecklistEntry>(source.checklist),
+    checklist: asChecklist(source.checklist),
     occurrences: asOccurrences(source.occurrences),
     recurrence: recurrence.ok ? recurrence.rule : null,
   };
