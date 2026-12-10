@@ -8,6 +8,9 @@ import { createItem } from '@/domain/itemFactory';
 import { expandOccurrences } from '@/domain/recurrence';
 import { addDays, formatISODate, parseLocalDate, todayKey } from '@/lib/date';
 import { useUiStore } from '@/store/useUiStore';
+import { settingsRepo } from '@/db/repository';
+import { DEMO_SEED_KEY } from '@/lib/sampleData';
+import { DEFAULT_SETTINGS, type AppSettings } from '@/types';
 import type { Frequency, Item, ItemStatus } from '@/types';
 
 let habitSeq = 0;
@@ -789,6 +792,107 @@ describe('TodayView overdue triage (#163)', () => {
           'Triage plain today',
         ),
     );
+    await mounted.unmount();
+  });
+});
+
+describe('TodayView get-started checklist (#177)', () => {
+  const btn = (host: HTMLElement, text: string) =>
+    Array.from(host.querySelectorAll('button')).find((el) => el.textContent?.trim() === text)!;
+  async function poll(check: () => boolean | Promise<boolean>): Promise<void> {
+    for (let i = 0; i < 200; i++) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      });
+      if (await check()) return;
+    }
+    throw new Error('condition never became true');
+  }
+  const dismissedAt = async () =>
+    (await settingsRepo.get<AppSettings>('app', DEFAULT_SETTINGS)).onboardingDismissedAt ?? null;
+
+  beforeEach(() => {
+    useUiStore.getState().setQuickAddOpen(false);
+    useUiStore.getState().closeEditor();
+  });
+
+  it('shows 3 wired actions on empty DB alongside the #197 empty-state CTA', async () => {
+    const mounted = await mount(<TodayView />);
+    await waitForText(mounted.host, 'Get started');
+    expect(btn(mounted.host, 'Create first task')).toBeDefined();
+    expect(btn(mounted.host, 'Try Quick Add')).toBeDefined();
+    expect(btn(mounted.host, 'Load sample data')).toBeDefined();
+    expect(
+      mounted.host.querySelector('button[aria-label="Dismiss get started checklist"]'),
+    ).not.toBeNull();
+    expect(mounted.host.textContent).toContain('Nothing scheduled today');
+    await act(async () => btn(mounted.host, 'Create first task').click());
+    expect(useUiStore.getState().editor.open).toBe(true);
+    expect(useUiStore.getState().editor.item?.kind).toBe('task');
+    expect(useUiStore.getState().editor.item?.start).toBe(todayKey());
+    useUiStore.getState().closeEditor();
+    await act(async () => btn(mounted.host, 'Try Quick Add').click());
+    expect(useUiStore.getState().quickAddOpen).toBe(true);
+    await mounted.unmount();
+  });
+
+  it('loads sample data via the guarded loader and hides', async () => {
+    const mounted = await mount(<TodayView />);
+    await waitForText(mounted.host, 'Get started');
+    await act(async () => btn(mounted.host, 'Load sample data').click());
+    await poll(
+      async () =>
+        (await db.items.count()) > 0 && !mounted.host.textContent?.includes('Get started'),
+    );
+    expect(await settingsRepo.get(DEMO_SEED_KEY, null)).toMatchObject({
+      seededAt: expect.any(Number),
+    });
+    await poll(async () => (await dismissedAt()) != null);
+    await mounted.unmount();
+  });
+
+  it('dismiss persists across reload via settings flag', async () => {
+    const mounted = await mount(<TodayView />);
+    await waitForText(mounted.host, 'Get started');
+    await act(async () =>
+      mounted.host
+        .querySelector<HTMLButtonElement>('button[aria-label="Dismiss get started checklist"]')!
+        .click(),
+    );
+    await poll(async () => (await dismissedAt()) != null);
+    await poll(() => !mounted.host.textContent?.includes('Get started'));
+    await mounted.unmount();
+    const remounted = await mount(<TodayView />);
+    await poll(() => !remounted.host.textContent?.includes('Get started'));
+    expect(await dismissedAt()).not.toBeNull();
+    await remounted.unmount();
+  });
+
+  it('first created item hides it', async () => {
+    const mounted = await mount(<TodayView />);
+    await waitForText(mounted.host, 'Get started');
+    await db.items.put(createItem({ kind: 'task', title: 'First ever', start: todayKey() }));
+    await poll(() => !mounted.host.textContent?.includes('Get started'));
+    await waitForText(mounted.host, 'First ever');
+    await mounted.unmount();
+  });
+
+  it('existing-data user never sees it', async () => {
+    await db.items.put(createItem({ kind: 'task', title: 'Existing task', start: todayKey() }));
+    const mounted = await mount(<TodayView />);
+    await waitForText(mounted.host, 'Existing task');
+    expect(mounted.host.textContent).not.toContain('Get started');
+    await mounted.unmount();
+  });
+
+  it('archived-only DB counts as not empty (hidden)', async () => {
+    await db.items.put({
+      ...createItem({ kind: 'task', title: 'Archived only', start: todayKey() }),
+      archivedAt: Date.now(),
+    });
+    const mounted = await mount(<TodayView />);
+    await waitForText(mounted.host, 'Nothing scheduled today');
+    await poll(() => !mounted.host.textContent?.includes('Get started'));
     await mounted.unmount();
   });
 });

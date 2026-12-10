@@ -8,7 +8,10 @@ import {
   startOfDay,
   todayKey,
 } from '@/lib/date';
-import { useItems } from '@/hooks/useData';
+import { useItems, useSetting } from '@/hooks/useData';
+import { settingsRepo } from '@/db/repository';
+import { loadSampleData } from '@/lib/sampleData';
+import { DEFAULT_SETTINGS, type AppSettings } from '@/types';
 import { useOccurrences } from '@/hooks/useOccurrences';
 import { useUiStore } from '@/store/useUiStore';
 import { ItemCard } from '@/features/item/ItemCard';
@@ -29,7 +32,7 @@ import { parseLocalDate } from '@/lib/date';
 import { streakUnit } from '@/lib/labels';
 import { cn } from '@/lib/cn';
 import { formatMoney } from '@/lib/money';
-import { CheckCircle2, ChevronDown, Plus, Sparkles, TriangleAlert } from 'lucide-react';
+import { CheckCircle2, ChevronDown, Plus, Sparkles, TriangleAlert, X } from 'lucide-react';
 import type { BillItem, HabitItem, Item, Occurrence } from '@/types';
 
 const OVERDUE_LIMIT = 6;
@@ -131,8 +134,28 @@ function Section({
 
 export function TodayView() {
   const items = useItems();
+  const allItems = useItems(true);
+  const settings = useSetting<AppSettings>('app', DEFAULT_SETTINGS);
+  const onboardingDismissedAt = settings.onboardingDismissedAt ?? null;
+  const showOnboarding = allItems.length === 0 && onboardingDismissedAt == null;
   const openEditor = useUiStore((s) => s.openEditor);
   const setQuickAddOpen = useUiStore((s) => s.setQuickAddOpen);
+  const pushToast = useUiStore((s) => s.pushToast);
+  const dismissOnboarding = () =>
+    void settingsRepo
+      .merge<AppSettings>('app', { onboardingDismissedAt: Date.now() }, DEFAULT_SETTINGS)
+      .catch(() => undefined);
+  const loadSample = async () => {
+    try {
+      const count = await loadSampleData();
+      await settingsRepo
+        .merge<AppSettings>('app', { onboardingDismissedAt: Date.now() }, DEFAULT_SETTINGS)
+        .catch(() => undefined);
+      pushToast({ message: `Loaded ${count} sample items`, tone: 'success' });
+    } catch {
+      pushToast({ message: 'Sample data failed to load', tone: 'error' });
+    }
+  };
   const [expanded, setExpanded] = useState<Record<CollapsibleSection, boolean>>({
     overdue: false,
     bills: false,
@@ -277,6 +300,49 @@ export function TodayView() {
           </Button>
         </div>
       </div>
+
+      {showOnboarding && (
+        <section aria-label="Get started" className="card p-4">
+          <div className="flex items-start justify-between gap-2">
+            <h2 className="text-sm font-semibold text-fg">Get started</h2>
+            <button
+              type="button"
+              aria-label="Dismiss get started checklist"
+              onClick={dismissOnboarding}
+              className="-mr-2 -mt-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-elevated focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <X size={16} />
+            </button>
+          </div>
+          <p className="text-sm text-muted">Welcome — a few quick ways to make this space yours:</p>
+          <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+            <Button
+              variant="primary"
+              size="lg"
+              className="flex-1"
+              onClick={() => openEditor(createItem({ kind: 'task', start: todayKey() }))}
+            >
+              <Plus size={16} /> Create first task
+            </Button>
+            <Button
+              variant="outline"
+              size="lg"
+              className="flex-1"
+              onClick={() => setQuickAddOpen(true)}
+            >
+              <Sparkles size={16} /> Try Quick Add
+            </Button>
+            <Button
+              variant="outline"
+              size="lg"
+              className="flex-1"
+              onClick={() => void loadSample()}
+            >
+              Load sample data
+            </Button>
+          </div>
+        </section>
+      )}
 
       {nextUp && (
         <div className="flex items-center gap-3 rounded-xl border border-accent/30 bg-accent-soft p-3">

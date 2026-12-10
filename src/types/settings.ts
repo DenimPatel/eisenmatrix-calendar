@@ -30,6 +30,8 @@ export interface AppSettings {
   lastExportAt: number | null;
   /** Epoch ms when the stale-backup nudge was dismissed for the current backup episode. */
   backupNudgeDismissedAt: number | null;
+  /** Epoch ms when the first-run Get Started checklist was dismissed (or sample data loaded). */
+  onboardingDismissedAt: number | null;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -44,6 +46,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   matrixHideDone: true,
   lastExportAt: null,
   backupNudgeDismissedAt: null,
+  onboardingDismissedAt: null,
 };
 
 export interface SettingsKey {
