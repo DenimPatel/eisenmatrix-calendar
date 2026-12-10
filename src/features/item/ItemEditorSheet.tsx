@@ -188,6 +188,8 @@ export function ItemEditorSheet() {
       ]
     : sortedChildren;
   const titleRef = useRef<HTMLInputElement>(null);
+  const subtaskInputRef = useRef<HTMLInputElement>(null);
+  const checklistInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (editor.open && editor.item) {
@@ -726,6 +728,16 @@ export function ItemEditorSheet() {
                       }
                     }}
                   />
+                  <Button
+                    variant="primary"
+                    size="md"
+                    className="h-11 shrink-0"
+                    disabled={occurrenceScoped}
+                    aria-label="Add tag"
+                    onClick={addTag}
+                  >
+                    Add
+                  </Button>
                 </div>
               </fieldset>
             </Field>
@@ -760,23 +772,37 @@ export function ItemEditorSheet() {
                       {reorderButtons(child.title, index, displayedChildren.length, moveChild)}
                     </div>
                   ))}
-                  <input
-                    className="input"
-                    aria-label={draft.kind === 'goal' ? 'Add milestone' : 'Add subtask'}
-                    placeholder={
-                      draft.kind === 'goal'
-                        ? 'Add a milestone and press Enter'
-                        : 'Add a subtask and press Enter'
-                    }
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        const value = e.currentTarget.value;
-                        e.currentTarget.value = '';
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={subtaskInputRef}
+                      className="input min-w-0 flex-1"
+                      aria-label={draft.kind === 'goal' ? 'Add milestone' : 'Add subtask'}
+                      placeholder={draft.kind === 'goal' ? 'Add a milestone' : 'Add a subtask'}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          const value = e.currentTarget.value;
+                          e.currentTarget.value = '';
+                          void addChild(value);
+                        }
+                      }}
+                    />
+                    <Button
+                      variant="primary"
+                      size="md"
+                      className="h-11 shrink-0"
+                      disabled={occurrenceScoped}
+                      aria-label={draft.kind === 'goal' ? 'Add milestone' : 'Add subtask'}
+                      onClick={() => {
+                        const input = subtaskInputRef.current;
+                        const value = input?.value ?? '';
+                        if (input) input.value = '';
                         void addChild(value);
-                      }
-                    }}
-                  />
+                      }}
+                    >
+                      Add
+                    </Button>
+                  </div>
                 </div>
               </SeriesOnlyGroup>
             )}
@@ -826,19 +852,37 @@ export function ItemEditorSheet() {
                     </Button>
                   </div>
                 ))}
-                <input
-                  className="input"
-                  placeholder="Add checklist item and press Enter"
-                  aria-label="Add checklist item"
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      const value = e.currentTarget.value;
-                      e.currentTarget.value = '';
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={checklistInputRef}
+                    className="input min-w-0 flex-1"
+                    placeholder="Add checklist item"
+                    aria-label="Add checklist item"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        const value = e.currentTarget.value;
+                        e.currentTarget.value = '';
+                        addChecklistEntry(value);
+                      }
+                    }}
+                  />
+                  <Button
+                    variant="primary"
+                    size="md"
+                    className="h-11 shrink-0"
+                    disabled={occurrenceScoped}
+                    aria-label="Add checklist item"
+                    onClick={() => {
+                      const input = checklistInputRef.current;
+                      const value = input?.value ?? '';
+                      if (input) input.value = '';
                       addChecklistEntry(value);
-                    }
-                  }}
-                />
+                    }}
+                  >
+                    Add
+                  </Button>
+                </div>
               </div>
             </SeriesOnlyGroup>
           </div>

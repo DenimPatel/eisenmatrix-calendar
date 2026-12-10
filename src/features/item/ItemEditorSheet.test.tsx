@@ -1174,3 +1174,172 @@ describe('ItemEditorSheet checklist and subtask reorder/edit (#179)', () => {
     await mounted.unmount();
   });
 });
+
+describe('ItemEditorSheet Add buttons (#193)', () => {
+  const addButton = (host: HTMLElement, label: string) =>
+    host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+
+  async function clickAdd(host: HTMLElement, label: string) {
+    const btn = addButton(host, label);
+    expect(btn, label).not.toBeNull();
+    await act(async () => {
+      btn!.click();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    return btn!;
+  }
+
+  async function pressKey(input: HTMLInputElement, key: string) {
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+  }
+
+  it('commits tag, subtask and checklist via Add buttons without Enter', async () => {
+    const item = createItem({ kind: 'task', title: 'Plan' });
+    await itemRepo.create(item);
+    useUiStore.getState().openEditor(item);
+    const mounted = await mountEditor();
+    const host = mounted.host;
+
+    // Placeholders drop the press-Enter copy; every Add button is a 44px target.
+    for (const ph of ['Add a subtask', 'Add checklist item']) {
+      const input = host.querySelector<HTMLInputElement>(`input[placeholder="${ph}"]`)!;
+      expect(input, ph).not.toBeNull();
+      expect(input.placeholder).not.toContain('press Enter');
+    }
+    expect(host.textContent).not.toContain('press Enter');
+    for (const label of ['Add tag', 'Add subtask', 'Add checklist item']) {
+      const btn = addButton(host, label)!;
+      expect(btn, label).not.toBeNull();
+      expect(btn.textContent).toBe('Add');
+      expect(btn.className).toContain('h-11');
+    }
+
+    const tagInput = host.querySelector<HTMLInputElement>('input[placeholder="Add tag…"]')!;
+    await editInput(tagInput, 'idea');
+    await clickAdd(host, 'Add tag');
+    expect(host.textContent).toContain('#idea');
+    expect(tagInput.value).toBe('');
+
+    const subtaskInput = host.querySelector<HTMLInputElement>('input[aria-label="Add subtask"]')!;
+    await editInput(subtaskInput, 'Write notes');
+    await clickAdd(host, 'Add subtask');
+    expect((await itemRepo.children(item.id)).map((c) => c.title)).toEqual(['Write notes']);
+    expect(subtaskInput.value).toBe('');
+
+    const checklistInput = host.querySelector<HTMLInputElement>(
+      'input[aria-label="Add checklist item"]',
+    )!;
+    await editInput(checklistInput, 'Buy tape');
+    await clickAdd(host, 'Add checklist item');
+    expect(host.querySelector('input[aria-label="Edit checklist item: Buy tape"]')).not.toBeNull();
+    expect(checklistInput.value).toBe('');
+
+    // The inline-edit row from #179 is untouched by the Add row.
+    expect(host.querySelector('input[aria-label="Edit checklist item: Buy tape"]')).not.toBe(
+      checklistInput,
+    );
+
+    await clickButton(host, 'Save');
+    const saved = (await itemRepo.get(item.id))!;
+    expect(saved.tags).toEqual(['idea']);
+    expect(saved.checklist.map((c) => c.text)).toEqual(['Buy tape']);
+    await mounted.unmount();
+  });
+
+  it('keeps Enter/comma commits and ignores whitespace-only Add clicks', async () => {
+    const item = createItem({ kind: 'task', title: 'Plan' });
+    await itemRepo.create(item);
+    useUiStore.getState().openEditor(item);
+    const mounted = await mountEditor();
+    const host = mounted.host;
+
+    const tagInput = host.querySelector<HTMLInputElement>('input[placeholder="Add tag…"]')!;
+    await editInput(tagInput, 'first');
+    await pressKey(tagInput, 'Enter');
+    expect(host.textContent).toContain('#first');
+    await editInput(tagInput, 'second');
+    await pressKey(tagInput, ',');
+    expect(host.textContent).toContain('#second');
+
+    const subtaskInput = host.querySelector<HTMLInputElement>('input[aria-label="Add subtask"]')!;
+    await editInput(subtaskInput, 'Via Enter');
+    await pressKey(subtaskInput, 'Enter');
+    expect((await itemRepo.children(item.id)).map((c) => c.title)).toEqual(['Via Enter']);
+
+    const checklistInput = host.querySelector<HTMLInputElement>(
+      'input[aria-label="Add checklist item"]',
+    )!;
+    await editInput(checklistInput, 'Via Enter');
+    await pressKey(checklistInput, 'Enter');
+    expect(host.querySelector('input[aria-label="Edit checklist item: Via Enter"]')).not.toBeNull();
+
+    // Whitespace-only input creates nothing through any Add button.
+    await editInput(tagInput, '   ');
+    await clickAdd(host, 'Add tag');
+    await editInput(subtaskInput, '   ');
+    await clickAdd(host, 'Add subtask');
+    await editInput(checklistInput, '   ');
+    await clickAdd(host, 'Add checklist item');
+    expect(host.textContent).not.toContain('#   ');
+    expect(await itemRepo.children(item.id)).toHaveLength(1);
+    await clickButton(host, 'Save');
+    const saved = (await itemRepo.get(item.id))!;
+    expect(saved.tags).toEqual(['first', 'second']);
+    expect(saved.checklist.map((c) => c.text)).toEqual(['Via Enter']);
+    await mounted.unmount();
+  });
+
+  it('inherits occurrence-scope gating on every Add button', async () => {
+    const item = recurringItem();
+    item.checklist = [{ id: 'a', text: 'Alpha', done: false }];
+    await itemRepo.create(item);
+    useUiStore.getState().openEditor(item, '2026-07-20');
+    const mounted = await mountEditor();
+    const host = mounted.host;
+
+    for (const label of ['Add tag', 'Add subtask', 'Add checklist item']) {
+      expect(isFieldDisabled(addButton(host, label)!), label).toBe(true);
+    }
+    expect(addButton(host, 'Add tag')!.disabled).toBe(true);
+
+    const tagInput = host.querySelector<HTMLInputElement>('input[placeholder="Add tag…"]')!;
+    await editInput(tagInput, 'sneaky');
+    await act(async () => {
+      addButton(host, 'Add tag')!.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    expect(host.textContent).not.toContain('#sneaky');
+
+    const checklistInput = host.querySelector<HTMLInputElement>(
+      'input[aria-label="Add checklist item"]',
+    )!;
+    await editInput(checklistInput, 'Sneaky entry');
+    await act(async () => {
+      addButton(host, 'Add checklist item')!.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    expect(host.querySelector('input[aria-label="Edit checklist item: Sneaky entry"]')).toBeNull();
+
+    await clickButton(host, 'Save');
+    const saved = (await itemRepo.get(item.id))!;
+    expect(saved.tags).toEqual([]);
+    expect(saved.checklist.map((c) => c.text)).toEqual(['Alpha']);
+    expect(await itemRepo.children(item.id)).toHaveLength(0);
+
+    // Widening the scope re-enables the Add buttons with their inputs.
+    useUiStore.getState().openEditor((await itemRepo.get(item.id))!, '2026-07-20');
+    await tick();
+    await clickButton(host, 'All occurrences');
+    for (const label of ['Add tag', 'Add subtask', 'Add checklist item']) {
+      expect(isFieldDisabled(addButton(host, label)!), label).toBe(false);
+    }
+    await mounted.unmount();
+  });
+});
