@@ -192,9 +192,11 @@ export function TodayView() {
       todays.filter((o) => o.item.id === habit.id && o.status === 'done').length >=
       Math.max(1, habit.data.target.count),
     scheduledToday: todays.some((o) => o.item.id === habit.id),
+    restedToday: habit.recurrence?.exceptions.includes(todayKey()) ?? false,
   }));
-  const dueHabits = habitRows.filter((row) => row.scheduledToday);
-  const notTodayHabits = habitRows.filter((row) => !row.scheduledToday);
+  const dueHabits = habitRows.filter((row) => row.scheduledToday || row.restedToday);
+  const notTodayHabits = habitRows.filter((row) => !row.scheduledToday && !row.restedToday);
+  const dueTodayCount = dueHabits.filter((row) => row.scheduledToday).length;
   const doneDueToday = dueHabits.filter((row) => row.doneToday).length;
 
   const renderHabit = ({
@@ -202,6 +204,7 @@ export function TodayView() {
     streak,
     doneToday,
     scheduledToday,
+    restedToday,
   }: (typeof habitRows)[number]) => {
     const habitName = habit.title || 'habit';
     return (
@@ -209,7 +212,7 @@ export function TodayView() {
         <button
           type="button"
           disabled={!scheduledToday}
-          title={!scheduledToday ? 'Not scheduled today' : undefined}
+          title={restedToday ? 'Rested today' : !scheduledToday ? 'Not scheduled today' : undefined}
           onClick={() => void toggleHabitOccurrence(habit)}
           className={cn(
             'flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:ring-accent',
@@ -217,11 +220,13 @@ export function TodayView() {
             !scheduledToday && 'cursor-not-allowed opacity-50',
           )}
           aria-label={
-            !scheduledToday
-              ? `Not scheduled today: ${habitName}`
-              : doneToday
-                ? `Undo ${habitName} for today`
-                : `Complete ${habitName} for today`
+            restedToday
+              ? `Rested today: ${habitName}`
+              : !scheduledToday
+                ? `Not scheduled today: ${habitName}`
+                : doneToday
+                  ? `Undo ${habitName} for today`
+                  : `Complete ${habitName} for today`
           }
           aria-pressed={doneToday}
         >
@@ -231,14 +236,18 @@ export function TodayView() {
             strokeWidth={4}
             tone={doneToday ? 'success' : 'accent'}
             decorative
-            label={<span className="text-[10px] font-bold">{doneToday ? '✓' : '0'}</span>}
+            label={
+              <span className="text-[10px] font-bold">
+                {restedToday ? '–' : doneToday ? '✓' : '0'}
+              </span>
+            }
           />
         </button>
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-medium text-fg">{habit.title}</div>
           <div className="text-xs text-muted">
             {streak.current} {streakUnit(habit.recurrence?.freq)} streak · best {streak.best}
-            {!scheduledToday ? ' · Not scheduled today' : ''}
+            {restedToday ? ' · Rested today' : !scheduledToday ? ' · Not scheduled today' : ''}
           </div>
         </div>
         <Button variant="ghost" size="sm" onClick={() => openEditor(habit)}>
@@ -470,7 +479,7 @@ export function TodayView() {
             action={
               <div className="flex items-center gap-2">
                 <span className="text-xs text-muted">
-                  {doneDueToday}/{dueHabits.length} done today
+                  {doneDueToday}/{dueTodayCount} done today
                 </span>
                 <Button variant="ghost" size="sm" onClick={() => setQuickAddOpen(true)}>
                   <Plus size={12} /> Add

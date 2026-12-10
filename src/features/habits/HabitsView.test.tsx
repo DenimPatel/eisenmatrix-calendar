@@ -480,3 +480,54 @@ describe('HabitsView weekStartsOn', () => {
     }
   });
 });
+
+describe('HabitsView rest (#165)', () => {
+  it('renders rested cells distinctly; Rest today adds today to exceptions', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      vi.setSystemTime(new Date('2026-07-22T12:00:00'));
+      const restedTitle = `Stretch ${++habitSeq}`;
+      const todayTitle = `Stretch ${++habitSeq}`;
+      const base = createItem({ kind: 'habit', title: restedTitle, start: '2026-07-20' });
+      await itemRepo.create({
+        ...base,
+        recurrence: { ...base.recurrence!, exceptions: ['2026-07-21'] },
+        occurrences: { '2026-07-20': { status: 'done', completedAt: 1 } },
+      });
+      await itemRepo.create(createItem({ kind: 'habit', title: todayTitle, start: '2026-07-20' }));
+      await settingsRepo.set('app', { ...DEFAULT_SETTINGS, weekStartsOn: 1 });
+      await act(async () => {
+        root.render(<HabitsView />);
+      });
+      await waitForHeatmap(host, restedTitle);
+      const cell = heatmapCell(host, restedTitle, '2026-07-21');
+      expect(cell?.tagName).toBe('DIV');
+      expect(cell?.className).toContain('bg-amber-200');
+      expect(cell?.getAttribute('title')).toBe('2026-07-21: rested');
+      const grid = host.querySelector(
+        `[role="group"][aria-label="${restedTitle} completion heatmap"]`,
+      );
+      expect(grid?.querySelector(`button[aria-label^="Complete 2026-07-21"]`)).toBeNull();
+      const missed = heatmapCell(host, restedTitle, '2026-07-22');
+      expect(missed?.tagName).toBe('BUTTON');
+      expect(missed?.className).toContain('bg-border');
+      expect(host.textContent).toContain('Rested (planned)');
+      const rest = await waitForAriaLabel(host, `Rest ${todayTitle} for today`);
+      await act(async () => {
+        rest.click();
+      });
+      await waitForAriaLabel(host, `Rested today: ${todayTitle}`);
+      const stored = (await db.items.toArray()).find((i) => i.title === todayTitle);
+      expect(stored?.recurrence?.exceptions).toContain('2026-07-22');
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      host.remove();
+      vi.useRealTimers();
+    }
+  });
+});

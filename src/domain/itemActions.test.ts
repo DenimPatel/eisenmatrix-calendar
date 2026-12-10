@@ -17,6 +17,7 @@ import {
   pruneItemReminders,
   recordBillPayment,
   restoreItems,
+  restHabitOccurrences,
   saveItem,
   setNumericGoalCurrent,
   setStatus,
@@ -1035,6 +1036,53 @@ describe('toggleHabitOccurrenceOn (backfill)', () => {
       const after = await storedHabit('wk');
       expect(after.occurrences['2026-07-19']).toMatchObject({ status: 'done' });
       expect(habitStreak(after).current).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('restHabitOccurrences (#165)', () => {
+  it('rests a range atomically, freezes the streak, undo restores the break', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-07-22T12:00:00'));
+      await itemRepo.create({
+        ...habit('rest', '2026-07-20'),
+        occurrences: { '2026-07-20': { status: 'done', completedAt: 1 } },
+      });
+      const before = await storedHabit('rest');
+      expect(habitStreak(before).current).toBe(0);
+      await restHabitOccurrences(before, ['2026-07-21', '2026-07-22']);
+      const after = await storedHabit('rest');
+      expect(after.recurrence?.exceptions).toEqual(['2026-07-21', '2026-07-22']);
+      expect(habitStreak(after)).toMatchObject({ current: 1, best: 1 });
+      expect(useUiStore.getState().undoStack).toHaveLength(1);
+      await useUiStore.getState().undo();
+      expect(await itemRepo.get('rest')).toEqual(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('rested days are not backfillable; missed and done days are unaffected', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-07-22T12:00:00'));
+      const item = habit('bf-rest', '2026-07-20');
+      item.recurrence!.exceptions = ['2026-07-21'];
+      item.occurrences = { '2026-07-20': { status: 'done', completedAt: 1 } };
+      await itemRepo.create(item);
+      await toggleHabitOccurrenceOn(await storedHabit('bf-rest'), '2026-07-21');
+      let after = await storedHabit('bf-rest');
+      expect(after.occurrences['2026-07-21']).toBeUndefined();
+      await toggleHabitOccurrenceOn(after, '2026-07-22');
+      after = await storedHabit('bf-rest');
+      expect(after.occurrences['2026-07-22']?.status).toBe('done');
+      expect(after.occurrences['2026-07-20']?.status).toBe('done');
+      const undos = useUiStore.getState().undoStack.length;
+      await restHabitOccurrences(after, ['2026-07-21']);
+      expect(useUiStore.getState().undoStack.length).toBe(undos);
     } finally {
       vi.useRealTimers();
     }

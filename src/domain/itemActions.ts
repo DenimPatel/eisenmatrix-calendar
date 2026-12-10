@@ -726,6 +726,45 @@ export async function skipOccurrence(item: Item, occKey: string): Promise<void> 
 }
 
 /**
+ * Rest a habit on the given scheduled days: occKeys join `recurrence.exceptions`
+ * in one atomic patch/one undo (as editor skip stores them), so they drop from
+ * expansion — not countable or backfillable — and fully rested periods freeze.
+ */
+export async function restHabitOccurrences(habit: Item, occKeys: string[]): Promise<void> {
+  await patchItemAtomic(
+    habit.id,
+    (stored) => {
+      if (stored.kind !== 'habit' || !stored.recurrence) return null;
+      const excepted = new Set(stored.recurrence.exceptions);
+      const fresh = [...new Set(occKeys)].filter((k) => !excepted.has(k) && parseLocalDate(k));
+      if (!fresh.length) return null;
+      const sorted = [...fresh].sort();
+      const from = parseLocalDate(sorted[0]);
+      const to = parseLocalDate(sorted[sorted.length - 1]);
+      if (!from || !to) return null;
+      const scheduled = new Set(
+        expandOccurrences(
+          { ...stored, recurrence: { ...stored.recurrence, exceptions: [] } },
+          startOfDay(from),
+          endOfDay(to),
+        ).map((o) => o.occKey),
+      );
+      const adding = fresh.filter((k) => scheduled.has(k));
+      if (!adding.length) return null;
+      const recurrence = {
+        ...stored.recurrence,
+        exceptions: [...stored.recurrence.exceptions, ...adding],
+      };
+      const patch: ItemPatch = { recurrence };
+      const derived = streakPatch({ ...stored, recurrence });
+      if (derived) Object.assign(patch, derived);
+      return patch;
+    },
+    { silent: true, undoToast: 'Rest days recorded' },
+  );
+}
+
+/**
  * Apply an edit to a recurring series.
  * `occurrence` edits just one occurrence, `future` splits the series,
  * `all` edits the whole series. Resolves to whether a row was written.

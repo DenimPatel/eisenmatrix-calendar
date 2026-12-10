@@ -90,6 +90,27 @@ describe('habitStreak', () => {
     expect(result.current).toBe(1);
     expect(result.best).toBe(1);
   });
+
+  it('freezes a daily streak across a rest day without incrementing (a miss breaks it)', () => {
+    const rested = markDone(makeHabit('2024-01-01', 'day'), ['2024-01-01', '2024-01-03']);
+    rested.recurrence!.exceptions = ['2024-01-02'];
+    expect(habitStreak(rested, new Date(2024, 0, 3))).toEqual({
+      current: 2,
+      best: 2,
+      lastAt: '2024-01-03',
+    });
+    const missed = markDone(makeHabit('2024-01-01', 'day'), ['2024-01-01', '2024-01-03']);
+    expect(habitStreak(missed, new Date(2024, 0, 3)).current).toBe(1);
+  });
+
+  it('freezes a weekly streak when every scheduled day of a week is rested', () => {
+    const item = markDone(makeHabit('2024-01-01', 'week'), ['2024-01-01', '2024-01-15']);
+    item.recurrence!.exceptions = Array.from(
+      { length: 7 },
+      (_, i) => `2024-01-${String(8 + i).padStart(2, '0')}`,
+    );
+    expect(habitStreak(item, new Date(2024, 0, 15))).toMatchObject({ current: 2, best: 2 });
+  });
 });
 
 function makeGoal(metric: GoalData['metric'], status: ItemStatus = 'todo'): GoalItem {
@@ -360,6 +381,16 @@ describe('itemCompletionStats', () => {
     const item = dailyTask('2024-03-01', { exceptions: ['2024-03-07'] });
     const result = itemCompletionStats(item, new Date(2024, 2, 5), new Date(2024, 2, 10));
     expect(result.total).toBe(5);
+  });
+
+  it('excludes rested (exception) days from a habit denominator', () => {
+    const item = markDone(makeHabit('2024-03-01', 'day'), ['2024-03-01', '2024-03-03']);
+    item.recurrence!.exceptions = ['2024-03-02'];
+    expect(itemCompletionStats(item, new Date(2024, 2, 1), new Date(2024, 2, 3))).toEqual({
+      total: 2,
+      done: 2,
+      rate: 100,
+    });
   });
 
   it('stops at the recurrence until bound', () => {
