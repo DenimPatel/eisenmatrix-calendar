@@ -172,6 +172,56 @@ describe('GoalsView numeric quick-log (#172)', () => {
   });
 });
 
+describe('GoalsView milestones (#170)', () => {
+  async function setup() {
+    const g = goal('Write book', 0, 1);
+    g.data = { metric: { type: 'checklist' }, horizon: 'month' };
+    const child = createItem({
+      kind: 'task',
+      title: 'Draft outline',
+      parentId: g.id,
+      dueAt: '2026-02-03',
+    });
+    const done = createItem({
+      kind: 'task',
+      title: 'Publish draft',
+      parentId: g.id,
+      status: 'done',
+    });
+    const archived = createItem({ kind: 'task', title: 'Old milestone', parentId: g.id });
+    archived.archivedAt = Date.now();
+    await db.items.bulkPut([g, child, done, archived]);
+    const mounted = await mount(<GoalsView />);
+    await waitForText(mounted.host, 'Draft outline');
+    return { child, mounted };
+  }
+
+  it('shows due date, excludes archived, title opens child editor', async () => {
+    const { child, mounted } = await setup();
+    expect(mounted.host.textContent).toContain('2026-02-03');
+    expect(mounted.host.textContent).toContain('1/2');
+    expect(mounted.host.textContent).not.toContain('Old milestone');
+    const btn = [...mounted.host.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Draft outline',
+    )!;
+    await act(async () => btn.click());
+    const editor = useUiStore.getState().editor;
+    expect(editor.open).toBe(true);
+    expect(editor.item?.id).toBe(child.id);
+    await mounted.unmount();
+  });
+
+  it('remove deletes via undoable deleteItem', async () => {
+    const { child, mounted } = await setup();
+    await clickLabelled(mounted.host, 'Remove milestone Draft outline');
+    for (let i = 0; i < 200 && (await db.items.get(child.id)); i++)
+      await act(async () => new Promise((r) => setTimeout(r, 5)));
+    expect(await db.items.get(child.id)).toBeUndefined();
+    expect(useUiStore.getState().undoStack.length).toBeGreaterThan(0);
+    await mounted.unmount();
+  });
+});
+
 describe('GoalsView deadline countdown (#175)', () => {
   it('shows Xd left / Due today / Xd overdue from dueAt, nothing without', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });

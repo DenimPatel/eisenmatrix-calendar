@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Minus, Plus, Target } from 'lucide-react';
+import { Minus, Plus, Target, Trash2 } from 'lucide-react';
 import { useItems } from '@/hooks/useData';
 import { useUiStore } from '@/store/useUiStore';
 import { Button } from '@/components/ui/Button';
@@ -11,11 +11,12 @@ import { goalProgress } from '@/domain/stats';
 import {
   adjustNumericGoalCurrent,
   createItemsPersisted,
+  deleteItem,
   setNumericGoalCurrent,
   toggleDone,
 } from '@/domain/itemActions';
 import { HORIZON_LABELS } from '@/lib/labels';
-import { dueCountdown } from '@/lib/date';
+import { dateKeyOf, dueCountdown } from '@/lib/date';
 import { Checkbox } from '@/components/ui/Form';
 import { cn } from '@/lib/cn';
 import type { GoalItem, Item } from '@/types';
@@ -36,7 +37,7 @@ export function GoalsView() {
   const childrenByGoal = useMemo(() => {
     const map = new Map<string, Item[]>();
     for (const item of items) {
-      if (!item.parentId) continue;
+      if (!item.parentId || item.archivedAt) continue;
       const list = map.get(item.parentId) ?? [];
       list.push(item);
       map.set(item.parentId, list);
@@ -157,20 +158,36 @@ export function GoalsView() {
                 {goal.data.metric.type === 'checklist' && (
                   <div className="space-y-1">
                     {children.map((child) => (
-                      <label key={child.id} className="flex items-center gap-2 text-sm">
+                      <div key={child.id} className="flex items-center gap-2 text-sm">
                         <Checkbox
                           checked={child.status === 'done'}
                           onChange={() => void toggleDone(child)}
                         />
-                        <span
+                        <button
+                          type="button"
+                          onClick={() => openEditor(child)}
                           className={cn(
-                            'flex-1',
+                            'min-w-0 flex-1 truncate text-left hover:text-accent',
                             child.status === 'done' && 'text-muted line-through',
                           )}
                         >
                           {child.title}
-                        </span>
-                      </label>
+                        </button>
+                        {child.dueAt && (
+                          <span className="shrink-0 text-xs text-muted">
+                            {dateKeyOf(child.dueAt)}
+                          </span>
+                        )}
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-7 w-7 shrink-0"
+                          aria-label={`Remove milestone ${child.title}`}
+                          onClick={() => void deleteItem(child)}
+                        >
+                          <Trash2 size={14} />
+                        </Button>
+                      </div>
                     ))}
                     <div className="flex gap-1">
                       <input
