@@ -21,9 +21,9 @@ import {
   buildBackup,
   backupToJSON,
   downloadFile,
-  mergeImportedItems,
   mergeImportedLists,
   parseBackup,
+  planImport,
   pickFile,
   readTextFile,
   timestampedName,
@@ -38,7 +38,13 @@ import {
   LEGACY_MIGRATION_VERSION,
   runLegacyMigration,
 } from '@/db/migrations/legacyTasks';
-import { DEFAULT_SETTINGS, type AppSettings, type ThemePreference } from '@/types';
+import {
+  DEFAULT_SETTINGS,
+  type AppSettings,
+  type Item,
+  type List,
+  type ThemePreference,
+} from '@/types';
 import { traceFailure } from '@/lib/failureTrace';
 import {
   DEFAULT_STORAGE_PERSISTENCE_STATE,
@@ -46,6 +52,7 @@ import {
   type StoragePersistenceState,
 } from '@/lib/storage';
 import { cn } from '@/lib/cn';
+import { RemindersCentre } from './RemindersCentre';
 import { calendarDaysBetween } from '@/lib/date';
 import { DEFAULT_VIEW_ITEMS, resolveDefaultView } from '@/features/shell/nav';
 
@@ -60,6 +67,15 @@ function describeError(error: unknown): string {
 }
 
 type Snapshot = Awaited<ReturnType<typeof backupRepo.all>>[number];
+
+interface PendingImport {
+  kind: 'json' | 'csv';
+  items: Item[];
+  lists: List[];
+  invalid: number;
+  invalidLists: number;
+  skippedBlank: number;
+}
 
 function snapshotMeta(row: Snapshot): string {
   let count = '?';
@@ -113,6 +129,7 @@ export function SettingsView() {
   const [confirmReset, setConfirmReset] = useState(false);
   const [confirmSample, setConfirmSample] = useState(false);
   const [importReport, setImportReport] = useState<string | null>(null);
+  const [pendingImport, setPendingImport] = useState<PendingImport | null>(null);
   const [permission, setPermission] = useState<string>('default');
   const importDoneRef = useRef<HTMLButtonElement>(null);
 
@@ -207,45 +224,32 @@ export function SettingsView() {
     pushToast({ message: 'Snapshot deleted', tone: 'success' });
   };
 
+  const planFor = (s: ImportStrategy) => {
+    if (!pendingImport) return null;
+    const listMerge =
+      pendingImport.kind === 'json' ? mergeImportedLists(lists, pendingImport.lists, s) : null;
+    const incoming = pendingImport.items.map((item) =>
+      item.listId && listMerge?.idMap.has(item.listId)
+        ? { ...item, listId: listMerge.idMap.get(item.listId)! }
+        : item,
+    );
+    return { listMerge, plan: planImport(items, incoming, s, pendingImport.invalid) };
+  };
+
   const importJSON = async () => {
     try {
       const file = await pickFile('application/json,.json');
       if (!file) return;
       assertImportFileSize(file);
       const parsed = parseBackup(await readTextFile(file));
-      const listMerge = mergeImportedLists(lists, parsed.lists, strategy);
-      const incoming = parsed.items.map((item) =>
-        item.listId && listMerge.idMap.has(item.listId)
-          ? { ...item, listId: listMerge.idMap.get(item.listId) }
-          : item,
-      );
-      const normalized = incoming.map(normalizeItem);
-      const { toPut, skipped, overwritten, duplicated } = mergeImportedItems(
-        items,
-        normalized,
-        strategy,
-      );
-      if (listMerge.toPut.length) await listRepo.createMany(listMerge.toPut);
-      await itemRepo.createMany(toPut);
-      setImportReport(
-        importSummary(
-          toPut.length,
-          skipped,
-          overwritten,
-          duplicated,
-          parsed.invalid,
-          parsed.invalidLists,
-          parsed.lists.length
-            ? {
-                imported: listMerge.toPut.length,
-                skipped: listMerge.skipped,
-                overwritten: listMerge.overwritten,
-                duplicated: listMerge.duplicated,
-              }
-            : undefined,
-        ),
-      );
-      pushToast({ message: 'Backup imported', tone: 'success' });
+      setPendingImport({
+        kind: 'json',
+        items: parsed.items.map(normalizeItem),
+        lists: parsed.lists,
+        invalid: parsed.invalid,
+        invalidLists: parsed.invalidLists,
+        skippedBlank: 0,
+      });
     } catch (error) {
       pushToast({ message: `Import failed: ${describeError(error)}`, tone: 'error' });
     }
@@ -257,17 +261,56 @@ export function SettingsView() {
       if (!file) return;
       assertImportFileSize(file);
       const { items: parsedItems, skippedBlank, invalid } = csvToItems(await readTextFile(file));
-      const parsed = parsedItems.map(normalizeItem);
-      const { toPut, skipped, overwritten, duplicated } = mergeImportedItems(
-        items,
-        parsed,
-        strategy,
-      );
-      await itemRepo.createMany(toPut);
+      setPendingImport({
+        kind: 'csv',
+        items: parsedItems.map(normalizeItem),
+        lists: [],
+        invalid,
+        invalidLists: 0,
+        skippedBlank,
+      });
+    } catch (error) {
+      pushToast({ message: `Import failed: ${describeError(error)}`, tone: 'error' });
+    }
+  };
+
+  const confirmImport = async () => {
+    if (!pendingImport) return;
+    const pending = pendingImport;
+    try {
+      const planned = planFor(strategy);
+      if (!planned) return;
+      const { listMerge, plan } = planned;
+      await backupRepo.add('pre-import', JSON.stringify(buildBackup(items, lists)));
+      await backupRepo.prune(5);
+      if (listMerge?.toPut.length) await listRepo.createMany(listMerge.toPut);
+      await itemRepo.createMany(plan.merge.toPut);
+      setPendingImport(null);
+      const m = plan.merge;
+      const listCounts =
+        listMerge && pending.lists.length
+          ? {
+              imported: listMerge.toPut.length,
+              skipped: listMerge.skipped,
+              overwritten: listMerge.overwritten,
+              duplicated: listMerge.duplicated,
+            }
+          : undefined;
       setImportReport(
-        importSummary(toPut.length, skipped + skippedBlank, overwritten, duplicated, invalid),
+        importSummary(
+          m.toPut.length,
+          m.skipped + pending.skippedBlank,
+          m.overwritten,
+          m.duplicated,
+          pending.invalid,
+          pending.invalidLists,
+          listCounts,
+        ),
       );
-      pushToast({ message: 'CSV imported', tone: 'success' });
+      pushToast({
+        message: pending.kind === 'csv' ? 'CSV imported' : 'Backup imported',
+        tone: 'success',
+      });
     } catch (error) {
       pushToast({ message: `Import failed: ${describeError(error)}`, tone: 'error' });
     }
@@ -371,6 +414,22 @@ export function SettingsView() {
     dismissedAt != null && (effectiveLastBackupAt == null || dismissedAt >= effectiveLastBackupAt);
   const showBackupNudge = backupStale && !backupNudgeDismissed;
   const dismissBackupNudge = () => void persist({ backupNudgeDismissedAt: Date.now() });
+  const preview = pendingImport ? planFor(strategy) : null;
+  const previewLines = preview
+    ? [
+        `Will import ${preview.plan.merge.toPut.length} · skip ${preview.plan.merge.skipped + pendingImport!.skippedBlank} · overwrite ${preview.plan.merge.overwritten} · duplicate ${preview.plan.merge.duplicated}`,
+        `By kind: ${
+          Object.entries(preview.plan.byKind)
+            .map(([k, v]) => `${k} ${v}`)
+            .join(' · ') || 'none'
+        }`,
+        `Invalid: ${preview.plan.invalid}${pendingImport!.invalidLists ? ` · invalid lists ${pendingImport!.invalidLists}` : ''}`,
+        `Possible duplicates: ${preview.plan.possibleDuplicates.length}${preview.plan.possibleDuplicates.length ? ` (${preview.plan.possibleDuplicates.map((i) => i.title).join(', ')})` : ''}`,
+        preview.plan.firstTitles.length
+          ? `First items: ${preview.plan.firstTitles.join(', ')}`
+          : '',
+      ].filter(Boolean)
+    : [];
 
   return (
     <div className="mx-auto max-w-3xl space-y-4">
@@ -464,6 +523,8 @@ export function SettingsView() {
           </div>
         </div>
       </section>
+
+      <RemindersCentre />
 
       <section className="card space-y-3 p-4">
         <h2 className="text-sm font-semibold text-fg">Data</h2>
@@ -633,6 +694,39 @@ export function SettingsView() {
         }
       >
         <p className="text-sm text-muted">{importReport}</p>
+      </Dialog>
+
+      <Dialog
+        open={!!pendingImport && !!preview}
+        onClose={() => setPendingImport(null)}
+        title="Preview import"
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setPendingImport(null)}>
+              Cancel
+            </Button>
+            <Button variant="primary" onClick={() => void confirmImport()}>
+              Confirm import
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3 text-sm text-muted">
+          {previewLines.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+          <Field label="On import conflict">
+            <Select
+              value={strategy}
+              onChange={(e) => setStrategy(e.target.value as ImportStrategy)}
+              options={[
+                { value: 'skip', label: 'Skip existing' },
+                { value: 'overwrite', label: 'Overwrite existing' },
+                { value: 'duplicate', label: 'Keep both (new id)' },
+              ]}
+            />
+          </Field>
+        </div>
       </Dialog>
 
       <ConfirmDialog

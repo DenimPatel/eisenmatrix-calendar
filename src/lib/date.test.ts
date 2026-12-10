@@ -13,6 +13,8 @@ import {
   firstDayOfISOWeek,
   calendarDaysBetween,
   dueCountdown,
+  nextMonthRange,
+  relativeDayLabel,
 } from './date';
 
 describe('date utils', () => {
@@ -50,6 +52,17 @@ describe('date utils', () => {
 
   it('computes calendar day deltas across DST', () => {
     expect(calendarDaysBetween(new Date(2024, 2, 8), new Date(2024, 2, 12))).toBe(4);
+  });
+
+  it('labels relative days and spans leap/year-rollover next months', () => {
+    const today = new Date(2026, 5, 3);
+    expect(relativeDayLabel('2026-06-03', today)).toBe('Today');
+    expect(relativeDayLabel('2026-06-04', today)).toBe('Tomorrow');
+    expect(relativeDayLabel('2026-06-07', today)).toBe('in 4 days');
+    expect(relativeDayLabel('2026-05-28', today)).toBe('6 days overdue');
+    const leap = nextMonthRange(new Date(2024, 0, 31));
+    expect(formatISODate(leap.end)).toBe('2024-02-29');
+    expect(formatISODate(nextMonthRange(new Date(2026, 11, 15)).end)).toBe('2027-01-31');
   });
 });
 

@@ -675,6 +675,7 @@ describe('toggleDone (plain item)', () => {
     expect(useUiStore.getState().toasts.map((t) => [t.message, t.actionLabel])).toEqual([
       ['Completed “Toast task”', 'Undo'],
     ]);
+    expect(useUiStore.getState().toasts[0].duration).toBe(10_000);
 
     await toggleDone((await itemRepo.get(item.id))!);
     expect(useUiStore.getState().undoStack).toHaveLength(2);

@@ -8,6 +8,7 @@ import {
   backupToJSON,
   mergeImportedItems,
   mergeImportedLists,
+  planImport,
   parseBackup,
   readTextFile,
   timestampedName,
@@ -352,6 +353,30 @@ describe('backup', () => {
       expect(parsed.version).toBe(BACKUP_VERSION);
       expect(parsed.items.map((i) => i.id)).toEqual(['a']);
     });
+  });
+
+  it('plans imports per strategy with kind totals, possible duplicates, first 10', () => {
+    const at = (id: string, title: string, start: string) => ({ ...item(id, title), start });
+    const existing = [at('a', 'Alpha', '2026-01-01'), at('b', 'Beta', '2026-01-01')];
+    const habit = normalizeItem(createItem({ kind: 'habit', title: 'Stretch' }));
+    Object.assign(habit, { id: 'n3', start: '2026-01-03' });
+    const incoming = [
+      at('a', 'Alpha v2', '2026-01-01'),
+      at('n1', 'Alpha', '2026-01-01'),
+      at('n2', 'Alpha', '2026-01-02'),
+      habit,
+    ];
+    const skip = planImport(existing, incoming, 'skip', 2);
+    expect(skip.merge).toMatchObject({ skipped: 1, overwritten: 0, duplicated: 0 });
+    expect(skip.merge.toPut).toHaveLength(3);
+    expect(planImport(existing, incoming, 'overwrite').merge.overwritten).toBe(1);
+    expect(planImport(existing, incoming, 'duplicate').merge.duplicated).toBe(1);
+    expect(skip.byKind).toEqual({ task: 3, habit: 1 });
+    expect(skip.possibleDuplicates.map((i) => i.id)).toEqual(['n1']);
+    expect({ total: skip.total, invalid: skip.invalid }).toEqual({ total: 4, invalid: 2 });
+    expect(
+      planImport([], [...incoming, ...incoming, ...incoming], 'skip').firstTitles,
+    ).toHaveLength(10);
   });
 
   it('resolves import conflicts by strategy', () => {

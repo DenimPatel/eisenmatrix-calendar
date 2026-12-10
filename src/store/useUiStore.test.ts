@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useUiStore } from './useUiStore';
 
 beforeEach(() => {
+  useUiStore.getState().toasts.forEach((t) => useUiStore.getState().dismissToast(t.id));
   useUiStore.setState({ undoStack: [], toasts: [] });
 });
 
@@ -62,5 +63,89 @@ describe('pushUndo / undo', () => {
   it('returns false when the stack is empty', async () => {
     expect(await useUiStore.getState().undo()).toBe(false);
     expect(await useUiStore.getState().undo('missing')).toBe(false);
+  });
+});
+
+describe('toast timers', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    useUiStore.getState().toasts.forEach((t) => useUiStore.getState().dismissToast(t.id));
+    vi.useRealTimers();
+  });
+
+  it('gives Undo-action toasts 10s and plain toasts 4s', () => {
+    const s = useUiStore.getState();
+    s.pushToast({ message: 'Deleted', tone: 'info', actionLabel: 'Undo', onAction: () => {} });
+    s.pushToast({ message: 'Saved', tone: 'success' });
+    expect(useUiStore.getState().toasts.map((t) => t.duration)).toEqual([10_000, 4000]);
+
+    vi.advanceTimersByTime(4000);
+    expect(useUiStore.getState().toasts.map((t) => t.message)).toEqual(['Deleted']);
+    vi.advanceTimersByTime(5999);
+    expect(useUiStore.getState().toasts).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(useUiStore.getState().toasts).toEqual([]);
+  });
+
+  it('pause freezes the deadline and resume fires only the remainder', () => {
+    const s = useUiStore.getState();
+    const id = s.pushToast({
+      message: 'Deleted',
+      tone: 'info',
+      actionLabel: 'Undo',
+      onAction: () => {},
+    });
+    vi.advanceTimersByTime(3000);
+    s.pauseToast(id);
+    s.pauseToast(id);
+    vi.advanceTimersByTime(60_000);
+    expect(useUiStore.getState().toasts).toHaveLength(1);
+
+    s.resumeToast(id);
+    s.resumeToast(id);
+    vi.advanceTimersByTime(6999);
+    expect(useUiStore.getState().toasts).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(useUiStore.getState().toasts).toEqual([]);
+  });
+
+  it('dismiss clears the timer so nothing fires afterwards', () => {
+    const s = useUiStore.getState();
+    const id = s.pushToast({ message: 'Saved', tone: 'success' });
+    s.dismissToast(id);
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(60_000);
+    expect(useUiStore.getState().toasts).toEqual([]);
+  });
+
+  it('caps the visible stack oldest-first without dropping undo entries', () => {
+    const s = useUiStore.getState();
+    s.pushUndo({ label: 'Delete “A”', run: () => {} });
+    for (const message of ['m1', 'm2', 'm3', 'm4', 'm5']) s.pushToast({ message, tone: 'info' });
+
+    expect(useUiStore.getState().toasts.map((t) => t.message)).toEqual(['m3', 'm4', 'm5']);
+    expect(useUiStore.getState().undoStack.map((e) => e.label)).toEqual(['Delete “A”']);
+    expect(vi.getTimerCount()).toBe(3);
+  });
+
+  it('leaves duration:0 sticky toasts untouched by timers and pause/resume', () => {
+    const s = useUiStore.getState();
+    const id = s.pushToast({
+      message: 'A new version is available',
+      tone: 'info',
+      duration: 0,
+      actionLabel: 'Reload',
+      onAction: () => {},
+    });
+    expect(useUiStore.getState().toasts[0].duration).toBe(0);
+    s.pauseToast(id);
+    s.resumeToast(id);
+    vi.advanceTimersByTime(120_000);
+    expect(useUiStore.getState().toasts.map((t) => t.message)).toEqual([
+      'A new version is available',
+    ]);
+    expect(vi.getTimerCount()).toBe(0);
+    s.dismissToast(id);
+    expect(useUiStore.getState().toasts).toEqual([]);
   });
 });

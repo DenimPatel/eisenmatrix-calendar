@@ -7,7 +7,7 @@ import {
   startOfDay,
   endOfDay,
 } from '@/lib/date';
-import { useUiStore } from '@/store/useUiStore';
+import { useUiStore, UNDO_TOAST_DURATION_MS } from '@/store/useUiStore';
 import {
   expandOccurrences,
   hasOccurrenceOnOrAfter,
@@ -43,6 +43,7 @@ function toastWithUndo(message: string, undoId: string) {
   useUiStore.getState().pushToast({
     message,
     tone: 'info',
+    duration: UNDO_TOAST_DURATION_MS,
     actionLabel: 'Undo',
     onAction: async () => {
       const did = await useUiStore.getState().undo(undoId);
@@ -270,6 +271,45 @@ export async function archiveItem(item: Item): Promise<void> {
 export async function restoreItem(item: Item): Promise<void> {
   await patchItem(item.id, { archivedAt: null }, { silent: true, trackHistory: false });
   toast('Restored', 'success');
+}
+
+/**
+ * Record the actual amount paid for one bill occurrence (omitted `amount` clears it).
+ * Partial/above amounts persist; ≤0/NaN writes nothing. Returns whether a row was written.
+ */
+export async function recordBillPayment(
+  item: Item,
+  occKey: string,
+  amount?: number,
+): Promise<boolean> {
+  if (amount !== undefined && (!Number.isFinite(amount) || amount <= 0)) return false;
+  const result = await patchItemAtomic(
+    item.id,
+    (stored) => {
+      if (stored.kind !== 'bill') return null;
+      const payments = { ...stored.data.payments };
+      if (amount === undefined) {
+        if (!payments[occKey]) return null;
+        delete payments[occKey];
+      } else payments[occKey] = { paidAt: Date.now(), amount };
+      return {
+        data: { ...stored.data, payments },
+        history: stored.history.slice(-MAX_HISTORY),
+      };
+    },
+    { silent: true },
+  );
+  return result !== undefined;
+}
+
+/** Toggle an occurrence paid at the series amount, or clear its recorded payment. */
+export async function toggleBillPaid(item: Item, occKey: string): Promise<void> {
+  if (item.kind !== 'bill') return;
+  await recordBillPayment(
+    item,
+    occKey,
+    item.data.payments?.[occKey] ? undefined : item.data.amount,
+  );
 }
 
 /**
@@ -501,19 +541,28 @@ export async function setPriority(
 }
 
 // Quick-log numeric goal progress: atomic read-modify-write, silent, history-free.
+// The one toast fires only on the write that crosses the target (#178), decided from the
+// stored row inside the transaction so parallel increments cannot double-fire it.
 async function patchNumericGoal(id: string, next: (current: number) => number) {
-  return patchItemAtomic(
+  let crossedTitle: string | null = null;
+  const result = await patchItemAtomic(
     id,
     (stored) => {
       if (stored.kind !== 'goal' || stored.data.metric.type !== 'numeric') return null;
       const current = stored.data.metric.current ?? 0;
       const value = next(current);
       if (value === current) return null;
+      const target = stored.data.metric.target ?? 1;
+      if (target > 0 && current < target && value >= target) {
+        crossedTitle = stored.title || 'Untitled goal';
+      }
       const metric = { ...stored.data.metric, current: value };
       return { data: { ...stored.data, metric }, history: stored.history.slice(-MAX_HISTORY) };
     },
     { silent: true },
   );
+  if (result && crossedTitle) toast(`Completed “${crossedTitle}”`, 'success');
+  return result;
 }
 
 export async function setNumericGoalCurrent(id: string, current: number) {

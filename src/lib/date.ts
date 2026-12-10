@@ -158,6 +158,21 @@ export function dueCountdown(
   return { days, label };
 }
 
+/** Local [start, end] of the calendar month after `date`'s month. */
+export function nextMonthRange(date: Date): { start: Date; end: Date } {
+  const start = startOfMonth(addMonths(date, 1));
+  return { start, end: endOfMonth(start) };
+}
+/** `Today` / `Tomorrow` / `in N days` / `N day(s) overdue` for a local day. */
+export function relativeDayLabel(date: Date | string, today: Date = new Date()): string {
+  const parsed = typeof date === 'string' ? parseLocalDate(date) : date;
+  if (!parsed) return '';
+  const days = calendarDaysBetween(today, parsed);
+  if (days === 0) return 'Today';
+  if (days === 1) return 'Tomorrow';
+  if (days > 1) return `in ${days} days`;
+  return days === -1 ? '1 day overdue' : `${-days} days overdue`;
+}
 /** Clamp a day-of-month to a valid day in the given month (handles 31st -> Feb 28/29). */
 export function clampDayOfMonth(year: number, monthIndex: number, day: number): number {
   const last = new Date(year, monthIndex + 1, 0).getDate();

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Minus, Plus, Target, Trash2 } from 'lucide-react';
+import { ChevronRight, Minus, Plus, Target, Trash2 } from 'lucide-react';
 import { useItems } from '@/hooks/useData';
 import { useUiStore } from '@/store/useUiStore';
 import { Button } from '@/components/ui/Button';
@@ -26,6 +26,7 @@ export function GoalsView() {
   const openEditor = useUiStore((s) => s.openEditor);
   const [milestoneDraft, setMilestoneDraft] = useState<Record<string, string>>({});
   const [numericDrafts, setNumericDrafts] = useState<Record<string, string>>({});
+  const [completedOpen, setCompletedOpen] = useState(false);
 
   const goals = useMemo(
     () =>
@@ -44,6 +45,23 @@ export function GoalsView() {
     }
     return map;
   }, [items]);
+
+  const { activeGoals, completedGoals, completedIds, orderedGoals } = useMemo(() => {
+    const activeGoals: GoalItem[] = [];
+    const completedGoals: GoalItem[] = [];
+    for (const goal of goals) {
+      const progress = goalProgress(goal, childrenByGoal.get(goal.id) ?? []);
+      const isDone =
+        goal.status === 'done' || (progress.target > 0 && progress.current >= progress.target);
+      (isDone ? completedGoals : activeGoals).push(goal);
+    }
+    return {
+      activeGoals,
+      completedGoals,
+      completedIds: new Set(completedGoals.map((g) => g.id)),
+      orderedGoals: [...activeGoals, ...completedGoals],
+    };
+  }, [goals, childrenByGoal]);
 
   const addMilestone = async (goalId: string) => {
     const title = milestoneDraft[goalId]?.trim();
@@ -76,7 +94,7 @@ export function GoalsView() {
         <div>
           <h1 className="text-2xl font-bold text-fg">Goals</h1>
           <p className="text-sm text-muted">
-            Break big outcomes into milestones and track progress.
+            Break big outcomes into milestones and track progress. {activeGoals.length} active
           </p>
         </div>
         <Button
@@ -106,13 +124,44 @@ export function GoalsView() {
         />
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {goals.map((goal) => {
+          {orderedGoals.map((goal, index) => {
             const children = childrenByGoal.get(goal.id) ?? [];
             const progress = goalProgress(goal, children);
             const pct = Math.min(100, Math.max(0, progress.percent));
             const countdown = dueCountdown(goal.dueAt);
-            return (
-              <div key={goal.id} className="card flex flex-col gap-3 p-4">
+            const completed = completedIds.has(goal.id);
+            const prev = orderedGoals[index - 1];
+            const firstCompleted = completed && (!prev || !completedIds.has(prev.id));
+            return [
+              firstCompleted ? (
+                <div key="completed-heading" className="col-span-full flex items-center gap-2">
+                  <button
+                    type="button"
+                    aria-label="Completed goals"
+                    aria-expanded={completedOpen}
+                    onClick={() => setCompletedOpen((open) => !open)}
+                    className="flex items-center gap-1 text-sm font-semibold text-fg hover:text-accent"
+                  >
+                    <ChevronRight
+                      size={16}
+                      className={cn(
+                        'motion-safe:transition-transform',
+                        completedOpen && 'rotate-90',
+                      )}
+                    />
+                    Completed
+                  </button>
+                  <Badge tone="success">{completedGoals.length}</Badge>
+                </div>
+              ) : null,
+              <div
+                key={goal.id}
+                data-goal-completed={completed || undefined}
+                className={cn(
+                  'card flex flex-col gap-3 p-4',
+                  completed && !completedOpen && 'hidden',
+                )}
+              >
                 <div className="flex items-start gap-3">
                   <ProgressRing
                     value={progress.percent}
@@ -132,6 +181,7 @@ export function GoalsView() {
                     </button>
                     <div className="mt-1 flex flex-wrap items-center gap-1.5">
                       <Badge tone="accent">{HORIZON_LABELS[goal.data.horizon]}</Badge>
+                      {completed && <Badge tone="success">Completed</Badge>}
                       {countdown && (
                         <Badge
                           tone={
@@ -154,6 +204,23 @@ export function GoalsView() {
                     )}
                   </div>
                 </div>
+
+                {goal.data.metric.type === 'binary' && (
+                  <div>
+                    <Button
+                      variant={goal.status === 'done' ? 'outline' : 'primary'}
+                      size="sm"
+                      aria-label={
+                        goal.status === 'done'
+                          ? `Undo ${goal.title || 'goal'}`
+                          : `Complete ${goal.title || 'goal'}`
+                      }
+                      onClick={() => void toggleDone(goal)}
+                    >
+                      {goal.status === 'done' ? 'Undo' : 'Complete'}
+                    </Button>
+                  </div>
+                )}
 
                 {goal.data.metric.type === 'checklist' && (
                   <div className="space-y-1">
@@ -216,7 +283,7 @@ export function GoalsView() {
                     <div className="h-2 overflow-hidden rounded-full bg-border">
                       <div
                         data-goal-bar-fill=""
-                        className="h-full rounded-full bg-accent transition-all"
+                        className="h-full rounded-full bg-accent motion-safe:transition-all"
                         style={{ width: `${pct}%` }}
                       />
                     </div>
@@ -266,8 +333,8 @@ export function GoalsView() {
                     </div>
                   </div>
                 )}
-              </div>
-            );
+              </div>,
+            ];
           })}
         </div>
       )}

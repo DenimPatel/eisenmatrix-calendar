@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { CheckCircle2, Info, Undo2, X, AlertTriangle } from 'lucide-react';
 import { useUiStore } from '@/store/useUiStore';
 import { cn } from '@/lib/cn';
@@ -5,6 +6,17 @@ import { cn } from '@/lib/cn';
 export function ToastHost() {
   const toasts = useUiStore((s) => s.toasts);
   const dismissToast = useUiStore((s) => s.dismissToast);
+  const pauseToast = useUiStore((s) => s.pauseToast);
+  const resumeToast = useUiStore((s) => s.resumeToast);
+
+  // Timers live in the store: pause (clear handles, keep remainder) on unmount
+  // so nothing fires into a gone host, and resume paused toasts on mount.
+  useEffect(() => {
+    useUiStore.getState().toasts.forEach((t) => resumeToast(t.id));
+    return () => {
+      useUiStore.getState().toasts.forEach((t) => pauseToast(t.id));
+    };
+  }, [pauseToast, resumeToast]);
 
   return (
     // The offset is the mobile nav's measured grid height (`--mobile-nav-h`, published by
@@ -20,6 +32,12 @@ export function ToastHost() {
       {toasts.map((toast) => (
         <div
           key={toast.id}
+          onPointerEnter={() => pauseToast(toast.id)}
+          onPointerLeave={() => resumeToast(toast.id)}
+          onMouseEnter={() => pauseToast(toast.id)}
+          onMouseLeave={() => resumeToast(toast.id)}
+          onFocus={() => pauseToast(toast.id)}
+          onBlur={() => resumeToast(toast.id)}
           className={cn(
             'pointer-events-auto flex items-center gap-3 rounded-xl border border-border bg-surface p-3 shadow-lg animate-slide-up',
           )}

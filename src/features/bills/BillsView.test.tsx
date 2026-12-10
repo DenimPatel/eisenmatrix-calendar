@@ -6,7 +6,8 @@ import { BillsView } from './BillsView';
 import { db } from '@/db/schema';
 import { itemRepo } from '@/db/repository';
 import { createItem } from '@/domain/itemFactory';
-import { addDays, formatISODate, todayKey } from '@/lib/date';
+import { recordBillPayment } from '@/domain/itemActions';
+import { addDays, formatDisplayDate, formatISODate, nextMonthRange, todayKey } from '@/lib/date';
 import { formatMoney } from '@/lib/money';
 import { useUiStore } from '@/store/useUiStore';
 
@@ -74,20 +75,50 @@ async function seedBill(
   amount = 100,
   paid = false,
   currency = 'USD',
-): Promise<void> {
-  await itemRepo.create(
-    createItem({
-      kind: 'bill',
-      title,
-      start,
-      data: {
-        amount,
-        currency,
-        payee: title,
-        payments: paid ? { [start]: { paidAt: Date.now(), amount } } : {},
-      },
-    }),
+  autopay = false,
+) {
+  const item = createItem({
+    kind: 'bill',
+    title,
+    start,
+    data: {
+      amount,
+      currency,
+      payee: title,
+      autopay,
+      payments: paid ? { [start]: { paidAt: Date.now(), amount } } : {},
+    },
+  });
+  await itemRepo.create(item);
+  return item;
+}
+
+async function paymentOf(id: string, occKey: string) {
+  const stored = await itemRepo.get(id);
+  return stored?.kind === 'bill' ? stored.data.payments[occKey] : undefined;
+}
+
+async function waitForPaymentEditor(host: HTMLElement): Promise<void> {
+  await waitFor(
+    () => host.querySelector('[aria-label="Payment amount"]') !== null,
+    'payment editor',
   );
+}
+
+async function setPaymentAmount(host: HTMLElement, value: string): Promise<void> {
+  const input = host.querySelector<HTMLInputElement>('[aria-label="Payment amount"]')!;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+  await act(async () => {
+    setter.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+async function clickButtonText(host: HTMLElement, text: string): Promise<void> {
+  const button = [...host.querySelectorAll('button')].find((b) => b.textContent === text)!;
+  await act(async () => {
+    button.click();
+  });
 }
 
 beforeEach(async () => {
@@ -118,6 +149,8 @@ describe('BillsView paid toggle', () => {
     await act(async () => {
       before.click();
     });
+    await waitForPaymentEditor(mounted.host);
+    await clickButtonText(mounted.host, 'Confirm payment');
 
     const after = await waitForPaidToggle(mounted.host, 'Mark unpaid');
     expect(after.getAttribute('aria-pressed')).toBe('true');
@@ -168,6 +201,8 @@ describe('BillsView overdue section (#118)', () => {
     await act(async () => {
       toggle.click();
     });
+    await waitForPaymentEditor(mounted.host);
+    await clickButtonText(mounted.host, 'Confirm payment');
 
     await waitFor(
       () =>
@@ -261,6 +296,108 @@ describe('BillsView per-currency totals (#152)', () => {
     expect(statText(mounted.host, 'Remaining')).toContain(formatMoney(0, 'USD'));
     expect(statText(mounted.host, 'Remaining')).toContain(formatMoney(50, 'EUR'));
     expect(statText(mounted.host, 'Remaining')).toContain(formatMoney(1000, 'JPY'));
+    await unmount(mounted);
+  });
+});
+
+describe('BillsView recorded payment amounts (#155)', () => {
+  it('stores partial/autopay amounts, shows Paid X of Y, totals use recorded amounts', async () => {
+    const key = todayKey();
+    const partial = await seedBill('PartialBill', key, 100);
+    const auto = await seedBill('AutoBill', key, 80, false, 'USD', true);
+    const mounted = await mountBills();
+    const toggle = await waitForPaidToggle(mounted.host, 'Mark paid');
+    await act(async () => toggle.click());
+    await waitForPaymentEditor(mounted.host);
+    await setPaymentAmount(mounted.host, '40');
+    await clickButtonText(mounted.host, 'Confirm payment');
+    const partly = `Partly paid: Paid ${formatMoney(40, 'USD')} of ${formatMoney(100, 'USD')}`;
+    await waitFor(
+      () => section(mounted.host, 'Upcoming (60 days)')?.textContent.includes(partly) ?? false,
+      'partly paid row',
+    );
+    expect((await paymentOf(partial.id, key))?.amount).toBe(40);
+    const autoToggle = await waitForPaidToggle(mounted.host, 'Confirm autopay');
+    await act(async () => autoToggle.click());
+    await waitForPaymentEditor(mounted.host);
+    await clickButtonText(mounted.host, 'Confirm autopay');
+    await waitFor(
+      () =>
+        statText(mounted.host, 'Paid') === formatMoney(120, 'USD') &&
+        statText(mounted.host, 'Remaining') === formatMoney(60, 'USD'),
+      'totals from recorded amounts',
+    );
+    expect((await paymentOf(auto.id, key))?.amount).toBe(80);
+    await recordBillPayment(partial, key, 140);
+    expect((await paymentOf(partial.id, key))?.amount).toBe(140);
+    await unmount(mounted);
+  });
+
+  it('writes nothing on cancel or ≤0/NaN amounts', async () => {
+    const key = todayKey();
+    const bill = await seedBill('CancelBill', key, 100);
+    const mounted = await mountBills();
+    const toggle = await waitForPaidToggle(mounted.host, 'Mark paid');
+    await act(async () => toggle.click());
+    await waitForPaymentEditor(mounted.host);
+    await clickButtonText(mounted.host, 'Cancel');
+    expect(await paymentOf(bill.id, key)).toBeUndefined();
+    const again = await waitForPaidToggle(mounted.host, 'Mark paid');
+    await act(async () => again.click());
+    await waitForPaymentEditor(mounted.host);
+    await setPaymentAmount(mounted.host, '0');
+    await clickButtonText(mounted.host, 'Confirm payment');
+    expect(await paymentOf(bill.id, key)).toBeUndefined();
+    await setPaymentAmount(mounted.host, '');
+    await clickButtonText(mounted.host, 'Confirm payment');
+    expect(await recordBillPayment(bill, key, Number.NaN)).toBe(false);
+    expect(await paymentOf(bill.id, key)).toBeUndefined();
+    await unmount(mounted);
+  });
+});
+
+describe('BillsView empty-state action (#197)', () => {
+  it('opens a today-prefilled bill editor from the empty state', async () => {
+    useUiStore.getState().closeEditor();
+    const mounted = await mountBills();
+    await waitFor(() => mounted.host.textContent?.includes('No bills yet') ?? false, 'empty');
+    expect(mounted.host.textContent).toContain('Tap New bill');
+    const buttons = [...mounted.host.querySelectorAll('button')].filter(
+      (b) => b.textContent?.trim() === 'New bill',
+    );
+    expect(buttons).toHaveLength(2);
+    expect(buttons[1].className).toContain('bg-accent');
+    await act(async () => buttons[1].click());
+    const editor = useUiStore.getState().editor;
+    expect(editor.open).toBe(true);
+    expect(editor.item?.kind).toBe('bill');
+    expect(editor.item?.start).toBe(todayKey());
+    await unmount(mounted);
+  });
+});
+describe('BillsView forecast and grouped Upcoming (#158)', () => {
+  it('shows per-currency forecast cards and Today/This week/Later labels', async () => {
+    const nm = formatISODate(nextMonthRange(new Date()).start);
+    const d = (n: number) => formatDisplayDate(addDays(new Date(), n));
+    await seedBill('TodayBill', keyOffset(0), 100, false, 'USD');
+    await seedBill('WeekBill', keyOffset(1), 50, false, 'EUR');
+    await seedBill('LaterBill', keyOffset(20), 30, false, 'USD');
+    await seedBill('OldBill', keyOffset(-2), 40, false, 'EUR');
+    await seedBill('NextMonthBill', nm, 700, false, 'JPY');
+    const mounted = await mountBills();
+    await waitFor(
+      () => statText(mounted.host, 'Next 30 days')?.includes(formatMoney(130, 'USD')) ?? false,
+      'next-30 forecast',
+    );
+    expect(statText(mounted.host, 'Next 30 days')).toContain(formatMoney(50, 'EUR'));
+    expect(statText(mounted.host, 'Next month')).toContain(formatMoney(700, 'JPY'));
+    expect(statText(mounted.host, 'Overdue total')).toBe(formatMoney(40, 'EUR'));
+    const upcoming = section(mounted.host, 'Upcoming (60 days)')!;
+    const heads = [...upcoming.querySelectorAll('h3')].map((h) => h.textContent);
+    expect(heads).toEqual(['Today', 'This week', 'Later']);
+    expect(upcoming.textContent).toContain(`${d(0)} · Today`);
+    expect(upcoming.textContent).toContain(`${d(1)} · Tomorrow`);
+    expect(upcoming.textContent).not.toContain(keyOffset(1));
     await unmount(mounted);
   });
 });
