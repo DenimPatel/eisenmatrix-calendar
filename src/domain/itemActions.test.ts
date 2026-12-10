@@ -15,6 +15,7 @@ import {
   moveItems,
   patchItem,
   pruneItemReminders,
+  recordBillPayment,
   restoreItems,
   saveItem,
   setNumericGoalCurrent,
@@ -34,6 +35,7 @@ import { dateKeyOf, formatISODate, parseLocalDate } from '@/lib/date';
 import { addDays } from 'date-fns';
 import {
   MAX_HISTORY,
+  type BillItem,
   type HabitItem,
   type Item,
   type Occurrence,
@@ -91,6 +93,26 @@ function weeklyTask(id: string): TaskItem {
     id,
   }) as TaskItem;
   item.data = { estimateMinutes: 15 };
+  item.recurrence = {
+    freq: 'weekly',
+    interval: 1,
+    weekStartsOn: 1,
+    exceptions: [],
+    overrides: {},
+  };
+  return item;
+}
+
+function weeklyBill(id: string): BillItem {
+  const item = normalizeItem({
+    ...createItem({
+      kind: 'bill',
+      title: 'Rent',
+      start: '2026-07-13',
+      data: { amount: 100, currency: 'USD', payee: 'Landlord' },
+    }),
+    id,
+  }) as BillItem;
   item.recurrence = {
     freq: 'weekly',
     interval: 1,
@@ -738,6 +760,80 @@ describe('toggleDone (occurrence)', () => {
     expect(useUiStore.getState().toasts.map((t) => [t.message, t.actionLabel])).toEqual([
       ['Completed “Standup”', 'Undo'],
     ]);
+  });
+});
+
+describe('bill paid state (card toggle ↔ BillsView)', () => {
+  const OCC = '2026-07-20';
+
+  async function storedBill(id: string): Promise<BillItem> {
+    return (await itemRepo.get(id)) as BillItem;
+  }
+
+  it('checking a bill occurrence records the full payment and done state under one undo', async () => {
+    await itemRepo.create(weeklyBill('b1'));
+    const before = await storedBill('b1');
+
+    await toggleDone(before, OCC);
+
+    const after = await storedBill('b1');
+    expect(after.data.payments[OCC]).toMatchObject({ amount: 100 });
+    expect(after.data.payments[OCC].paidAt).toBeGreaterThan(0);
+    expect(after.occurrences[OCC]).toMatchObject({ status: 'done' });
+    expect(resolveOccurrenceStatus(after, OCC).status).toBe('done');
+    // Payment writes stay history-silent; the whole toggle is one undo entry.
+    expect(after.history).toEqual(before.history);
+    expect(useUiStore.getState().undoStack).toHaveLength(1);
+
+    expect(await useUiStore.getState().undo()).toBe(true);
+    expect(await storedBill('b1')).toEqual(before);
+  });
+
+  it('unchecking a bill occurrence removes both the payment and the done state', async () => {
+    await itemRepo.create(weeklyBill('b2'));
+    await toggleDone(await storedBill('b2'), OCC);
+    expect((await storedBill('b2')).data.payments[OCC]).toMatchObject({ amount: 100 });
+    await toggleDone(await storedBill('b2'), OCC);
+
+    const after = await storedBill('b2');
+    expect(after.data.payments[OCC]).toBeUndefined();
+    expect(after.occurrences[OCC]).toMatchObject({ status: 'todo', completedAt: null });
+    expect(resolveOccurrenceStatus(after, OCC).status).toBe('todo');
+  });
+
+  it('a BillsView payment checks the calendar card; unchecking there clears the payment', async () => {
+    await itemRepo.create(weeklyBill('b3'));
+    const before = await storedBill('b3');
+
+    expect(await recordBillPayment(before, OCC, 40)).toBe(true);
+    const paid = await storedBill('b3');
+    expect(paid.data.payments[OCC]).toMatchObject({ amount: 40 });
+    expect(paid.occurrences[OCC]).toMatchObject({ status: 'done' });
+    expect(resolveOccurrenceStatus(paid, OCC).status).toBe('done');
+    expect(paid.history).toEqual(before.history);
+
+    await toggleDone(paid, OCC);
+    const cleared = await storedBill('b3');
+    expect(cleared.data.payments[OCC]).toBeUndefined();
+    expect(resolveOccurrenceStatus(cleared, OCC).status).toBe('todo');
+  });
+
+  it('a plain (series-level) bill toggle pays its sole occurrence; a legacy payment reads done', async () => {
+    const bill = weeklyBill('b4');
+    bill.recurrence = null;
+    bill.start = OCC;
+    bill.occurrences = {};
+    bill.data.payments = { [OCC]: { paidAt: 7, amount: 100 } };
+    await itemRepo.create(bill);
+    // Paid before the sync existed: series status todo, but the payment reads as done.
+    expect(resolveOccurrenceStatus(bill, OCC).status).toBe('done');
+
+    await toggleDone(await storedBill('b4'));
+    const after = await storedBill('b4');
+    expect(after.status).toBe('done');
+    expect(after.data.payments[OCC]).toMatchObject({ amount: 100 });
+    expect(after.occurrences[OCC]).toMatchObject({ status: 'done' });
+    expect(useUiStore.getState().undoStack).toHaveLength(1);
   });
 });
 

@@ -8,6 +8,7 @@ import { resolveCardTime } from './cardTime';
 import { createItem } from '@/domain/itemFactory';
 import { expandOccurrences } from '@/domain/recurrence';
 import { db } from '@/db/schema';
+import { itemRepo } from '@/db/repository';
 import type { Item, RecurrenceRule } from '@/types';
 
 interface Mounted {
@@ -159,5 +160,54 @@ describe('ItemCard occurrence title', () => {
     expect(mounted.host.textContent).toContain('Standup');
     expect(mounted.host.textContent).not.toContain('Renamed standup');
     await unmount(mounted);
+  });
+});
+
+describe('ItemCard bill paid state (#161)', () => {
+  const OCC = '2026-10-01';
+
+  async function waitStored(check: (bill: Item) => boolean): Promise<Item> {
+    for (let attempt = 0; attempt < 200; attempt++) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      });
+      const stored = (await itemRepo.all()).find((i) => i.kind === 'bill');
+      if (stored && check(stored)) return stored;
+    }
+    throw new Error('bill paid state never settled');
+  }
+
+  async function clickToggle(host: HTMLElement, label: string): Promise<void> {
+    const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+    await act(async () => {
+      button.click();
+    });
+  }
+
+  it('checking a bill card records the full payment and done state; unchecking removes both', async () => {
+    await db.items.clear();
+    const bill = createItem({
+      kind: 'bill',
+      title: 'Rent',
+      start: OCC,
+      data: { amount: 75, currency: 'USD', payee: 'Landlord' },
+    });
+    await itemRepo.create(bill);
+
+    const mounted = await render(<ItemCard item={bill} occurrenceKey={OCC} />);
+    await clickToggle(mounted.host, 'Mark as done');
+    const paid = await waitStored(
+      (s) => s.kind === 'bill' && !!s.data.payments[OCC] && s.occurrences[OCC]?.status === 'done',
+    );
+    expect(paid.kind === 'bill' && paid.data.payments[OCC].amount).toBe(75);
+    await unmount(mounted);
+
+    const remounted = await render(<ItemCard item={paid} occurrenceKey={OCC} />);
+    await clickToggle(remounted.host, 'Mark as not done');
+    const cleared = await waitStored(
+      (s) => s.kind === 'bill' && !s.data.payments[OCC] && s.occurrences[OCC]?.status === 'todo',
+    );
+    expect(cleared.kind === 'bill' ? cleared.data.payments[OCC] : 'x').toBeUndefined();
+    await unmount(remounted);
   });
 });

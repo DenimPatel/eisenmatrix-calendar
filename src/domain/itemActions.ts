@@ -2,6 +2,7 @@ import { itemRepo, type ItemPatch } from '@/db/repository';
 import { newId } from '@/lib/id';
 import {
   calendarDaysBetween,
+  dateKeyOf,
   formatISODate,
   parseLocalDate,
   startOfDay,
@@ -283,6 +284,9 @@ export async function restoreItem(item: Item): Promise<void> {
 /**
  * Record the actual amount paid for one bill occurrence (omitted `amount` clears it).
  * Partial/above amounts persist; ≤0/NaN writes nothing. Returns whether a row was written.
+ * The payment and the occurrence's done state move together in the same patch (and the
+ * series status too for a non-recurring bill), so Bills and the calendar cards agree;
+ * history stays silent exactly as payment writes always have.
  */
 export async function recordBillPayment(
   item: Item,
@@ -294,15 +298,22 @@ export async function recordBillPayment(
     item.id,
     (stored) => {
       if (stored.kind !== 'bill') return null;
-      const payments = { ...stored.data.payments };
-      if (amount === undefined) {
-        if (!payments[occKey]) return null;
-        delete payments[occKey];
-      } else payments[occKey] = { paidAt: Date.now(), amount };
-      return {
-        data: { ...stored.data, payments },
-        history: stored.history.slice(-MAX_HISTORY),
-      };
+      if (
+        amount === undefined &&
+        !stored.data.payments[occKey] &&
+        resolveOccurrenceStatus(stored, occKey).status !== 'done'
+      ) {
+        return null;
+      }
+      const patch = billPaidPatch(
+        stored,
+        occKey,
+        amount === undefined ? 'todo' : 'done',
+        Date.now(),
+        amount,
+      );
+      if (!patch) return null;
+      return { ...patch, history: stored.history.slice(-MAX_HISTORY) };
     },
     { silent: true },
   );
@@ -449,6 +460,63 @@ function withoutOverrideStatus(item: Item, occKey: string): RecurrenceRule | nul
   return { ...rule, overrides };
 }
 
+/**
+ * One patch keeping a bill's paid state singular: `done` records a payment for `occKey`
+ * (the explicit `amount` when given, else the already-recorded payment, else the full
+ * expected amount) and any other status clears it, alongside the occurrence state (and
+ * the series status for a non-recurring bill). `null` when already in sync, so callers
+ * write the row — and push their single undo entry — exactly once.
+ */
+function billPaidPatch(
+  stored: Item,
+  occKey: string,
+  status: ItemStatus,
+  timestamp: number,
+  amount?: number,
+): ItemPatch | null {
+  if (stored.kind !== 'bill') return null;
+  const payments = { ...stored.data.payments };
+  let paymentChanged = false;
+  if (status === 'done') {
+    const expected =
+      Number.isFinite(stored.data.amount) && stored.data.amount > 0
+        ? stored.data.amount
+        : undefined;
+    const next =
+      amount !== undefined
+        ? { paidAt: timestamp, amount }
+        : (payments[occKey] ?? (expected ? { paidAt: timestamp, amount: expected } : undefined));
+    if (
+      next &&
+      (next.amount !== payments[occKey]?.amount || next.paidAt !== payments[occKey]?.paidAt)
+    ) {
+      payments[occKey] = next;
+      paymentChanged = true;
+    }
+  } else if (payments[occKey]) {
+    delete payments[occKey];
+    paymentChanged = true;
+  }
+  const occurrences = occurrenceStateFor(stored, occKey, status, timestamp);
+  const rule = withoutOverrideStatus(stored, occKey);
+  const patch: ItemPatch = {};
+  if (paymentChanged) patch.data = { ...stored.data, payments };
+  if (occurrences) patch.occurrences = occurrences;
+  if (rule !== stored.recurrence) patch.recurrence = rule;
+  if (!stored.recurrence) {
+    const completedAt =
+      status === 'done'
+        ? (occurrences?.[occKey]?.completedAt ??
+          stored.occurrences[occKey]?.completedAt ??
+          stored.completedAt ??
+          timestamp)
+        : null;
+    if (stored.status !== status) patch.status = status;
+    if (stored.completedAt !== completedAt) patch.completedAt = completedAt;
+  }
+  return Object.keys(patch).length ? patch : null;
+}
+
 export async function setStatus(
   item: Item,
   status: ItemStatus,
@@ -469,6 +537,14 @@ export async function setStatus(
     await patchItemAtomic(
       item.id,
       (stored) => {
+        if (stored.kind === 'bill') {
+          // Checking a bill card pays it (full expected amount) in the same patch, unchecking
+          // clears both — one write, one undo entry, and no history entry for the payment
+          // itself (payments have always been history-silent).
+          const paid = billPaidPatch(stored, occKey, status, timestamp);
+          if (!paid) return null;
+          return { ...paid, history: appendHistory(stored, { ...paid, data: undefined }) };
+        }
         const occurrences = occurrenceStateFor(stored, occKey, status, timestamp);
         const rule = withoutOverrideStatus(stored, occKey);
         const changed = occurrences !== null || rule !== stored.recurrence;
@@ -487,6 +563,17 @@ export async function setStatus(
   await patchItemAtomic(
     item.id,
     (stored) => {
+      if (stored.kind === 'bill' && !stored.recurrence) {
+        // A series-level toggle (Matrix card) has no occKey; its sole occurrence is the
+        // bill's own date, the same key BillsView expands. A recurring series keeps the
+        // plain status write below — there is no single occurrence to pay.
+        const key = dateKeyOf(stored.start ?? stored.dueAt);
+        if (key) {
+          const paid = billPaidPatch(stored, key, status, timestamp);
+          if (!paid) return null;
+          return { ...paid, history: appendHistory(stored, { ...paid, data: undefined }) };
+        }
+      }
       const completedAt = status === 'done' ? (stored.completedAt ?? timestamp) : null;
       if (stored.status === status && stored.completedAt === completedAt) return null;
       const patch: ItemPatch = { status, completedAt };
