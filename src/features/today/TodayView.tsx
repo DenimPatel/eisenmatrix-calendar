@@ -8,7 +8,7 @@ import {
   startOfDay,
   todayKey,
 } from '@/lib/date';
-import { useItems, useSetting } from '@/hooks/useData';
+import { useItems, useLists, useSetting } from '@/hooks/useData';
 import { settingsRepo } from '@/db/repository';
 import { loadSampleData } from '@/lib/sampleData';
 import { DEFAULT_SETTINGS, type AppSettings } from '@/types';
@@ -26,7 +26,13 @@ import {
   toggleHabitOccurrence,
   updateOccurrence,
 } from '@/domain/itemActions';
-import { goalProgress, habitStreak } from '@/domain/stats';
+import {
+  goalProgress,
+  habitStreak,
+  weeklyReviewStats,
+  recentChanges,
+  carryOverGroups,
+} from '@/domain/stats';
 import { selectNextUp } from '@/domain/nextUp';
 import { parseLocalDate } from '@/lib/date';
 import { streakUnit } from '@/lib/labels';
@@ -34,6 +40,7 @@ import { cn } from '@/lib/cn';
 import { formatMoney } from '@/lib/money';
 import { CheckCircle2, ChevronDown, Plus, Sparkles, TriangleAlert, X } from 'lucide-react';
 import type { BillItem, HabitItem, Item, Occurrence } from '@/types';
+import { WeeklyReview } from './WeeklyReview';
 
 const OVERDUE_LIMIT = 6;
 const BILLS_LIMIT = 6;
@@ -134,6 +141,7 @@ function Section({
 
 export function TodayView() {
   const items = useItems();
+  const lists = useLists();
   const allItems = useItems(true);
   const settings = useSetting<AppSettings>('app', DEFAULT_SETTINGS);
   const onboardingDismissedAt = settings.onboardingDismissedAt ?? null;
@@ -221,6 +229,17 @@ export function TodayView() {
   const notTodayHabits = habitRows.filter((row) => !row.scheduledToday && !row.restedToday);
   const dueTodayCount = dueHabits.filter((row) => row.scheduledToday).length;
   const doneDueToday = dueHabits.filter((row) => row.doneToday).length;
+
+  const reviewTodayKey = formatISODate(todayStart);
+  const reviewStats = useMemo(
+    () => weeklyReviewStats(items, reviewTodayKey),
+    [items, reviewTodayKey],
+  );
+  const reviewRecent = useMemo(() => recentChanges(items, reviewTodayKey), [items, reviewTodayKey]);
+  const reviewCarryOver = useMemo(
+    () => carryOverGroups(overdue, new Map(lists.map((list) => [list.id, list.name]))),
+    [overdue, lists],
+  );
 
   const renderHabit = ({
     habit,
@@ -536,6 +555,14 @@ export function TodayView() {
               {tomorrow.length === 0 && <p className="text-sm text-muted">Nothing tomorrow</p>}
             </div>
           </Section>
+
+          <WeeklyReview
+            stats={reviewStats}
+            carryOver={reviewCarryOver}
+            recent={reviewRecent}
+            now={now.getTime()}
+            onOpen={(item, occKey) => openEditor(item, occKey)}
+          />
         </div>
 
         <div className="space-y-4">
