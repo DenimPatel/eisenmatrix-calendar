@@ -4,7 +4,7 @@ import { itemRepo, reminderFailureRepo, reminderLogRepo } from '@/db/repository'
 import { patchItem, pruneItemReminders, toggleDone } from '@/domain/itemActions';
 import { newId } from '@/lib/id';
 import { reportFailure } from '@/lib/reportFailure';
-import { upcomingReminders, withSnooze } from '@/domain/reminders';
+import { upcomingReminders, withSnooze, quietWindowEnd } from '@/domain/reminders';
 import { useUiStore } from '@/store/useUiStore';
 import { DEFAULT_SETTINGS, type AppSettings, type Item, type Reminder } from '@/types';
 import { notificationPermission } from './notifications';
@@ -78,6 +78,11 @@ export function ReminderRuntime() {
 
   useEffect(() => {
     let cancelled = false;
+    const quiet = { start: settings.quietHoursStart ?? null, end: settings.quietHoursEnd ?? null };
+    const preview =
+      settings.notificationPreview === 'title' || settings.notificationPreview === 'generic'
+        ? settings.notificationPreview
+        : 'full';
 
     const reportUndelivered = async () => {
       if (document.hidden || reporting.current) return;
@@ -154,6 +159,25 @@ export function ReminderRuntime() {
 
         let undelivered = false;
         for (const scheduled of due) {
+          const quietEnd = quietWindowEnd(new Date(scheduled.fireAt), quiet);
+          if (quietEnd) {
+            const existing = await itemRepo.get(scheduled.item.id);
+            const already = existing?.reminders.some((r) => r.absolute === quietEnd.getTime());
+            if (!already && existing) {
+              await patchItem(
+                existing.id,
+                {
+                  reminders: withSnooze(existing.reminders, {
+                    id: newId(),
+                    absolute: quietEnd.getTime(),
+                    label: 'Quiet hours',
+                  }),
+                },
+                { silent: true, trackHistory: false },
+              );
+            }
+            continue;
+          }
           const title = scheduled.occurrence.title || 'Reminder';
           const timeLabel = scheduled.occurrence.start?.includes('T')
             ? scheduled.occurrence.start.slice(11, 16)
@@ -165,7 +189,7 @@ export function ReminderRuntime() {
             `${scheduled.occKey}::${scheduled.reminder.id}`,
             scheduled.occKey,
             'info',
-            { notifyEnabled, reminderActions },
+            { notifyEnabled, preview, reminderActions },
           );
           if (!delivered) undelivered = true;
         }
@@ -176,7 +200,7 @@ export function ReminderRuntime() {
           const digestAt = new Date(now);
           digestAt.setHours(h || 8, m || 0, 0, 0);
           if (nowMs >= digestAt.getTime() && nowMs - digestAt.getTime() < LOOKBACK_MS) {
-            await deliverDigest(items, now, { notifyEnabled });
+            await deliverDigest(items, now, { notifyEnabled, preview });
           }
         }
 
@@ -269,7 +293,17 @@ export function ReminderRuntime() {
     // query, so flipping it in Settings tears this effect down and rebuilds
     // `tick` with the new value instead of leaving the 60s interval on a stale
     // closure; the rebuilt effect also ticks immediately.
-  }, [items, notifyEnabled, settings.digestEnabled, settings.digestTime, pushToast, openEditor]);
+  }, [
+    items,
+    notifyEnabled,
+    settings.digestEnabled,
+    settings.digestTime,
+    settings.quietHoursStart,
+    settings.quietHoursEnd,
+    settings.notificationPreview,
+    pushToast,
+    openEditor,
+  ]);
 
   useEffect(() => {
     void notificationPermission();

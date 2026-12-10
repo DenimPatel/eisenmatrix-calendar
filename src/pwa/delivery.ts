@@ -7,6 +7,17 @@ import { showAppNotification, type AppNotificationOptions } from './notification
 
 export const DIGEST_TAG = '__digest__';
 export const LOOKBACK_MS = 24 * 60 * 60 * 1000;
+const APP_NAME = 'EisenMatrix Calendar';
+
+/** Card copy for a device notification under a preview level; toasts stay full. */
+export function maskNotification(
+  title: string,
+  body: string | undefined,
+  preview: 'full' | 'title' | 'generic' = 'full',
+): { title: string; body?: string } {
+  if (preview === 'generic') return { title: APP_NAME, body: 'Reminder' };
+  return { title, body: preview === 'title' ? undefined : body };
+}
 
 type PushToast = (toast: Omit<Toast, 'id' | 'duration'> & { duration?: number }) => void;
 
@@ -29,6 +40,8 @@ export interface DeliverOptions {
    * toast fallback is never gated by it.
    */
   notifyEnabled?: boolean;
+  /** Lock-screen preview detail; masks only `show`, never the toast. */
+  preview?: 'full' | 'title' | 'generic';
   /**
    * Whether an undeliverable attempt is persisted as a failure row. On for reminders (so the
    * loss is discoverable); off for the digest, which is not a timed reminder and would otherwise
@@ -89,6 +102,7 @@ export async function deliver(
     pushToast = (toast) => void useUiStore.getState().pushToast(toast),
     isVisible = documentIsVisible,
     notifyEnabled = false,
+    preview = 'full',
     recordFailure = true,
     reminderActions,
   } = options;
@@ -97,7 +111,13 @@ export async function deliver(
   // fires each of them, and snoozes can re-fire under a fresh key.
   if (await reminderLogRepo.wasFired(itemId, dedupeKey)) return false;
 
-  if (notifyEnabled && (await show(title, notification))) {
+  // A caller-supplied payload (the digest) is already pre-masked: generic keeps its
+  // counts body instead of forcing the reminder's `Reminder` placeholder.
+  const shown =
+    preview === 'generic' && options.notification
+      ? { title: APP_NAME, body: notification.body }
+      : maskNotification(title, notification.body, preview);
+  if (notifyEnabled && (await show(shown.title, { ...notification, body: shown.body }))) {
     await reminderLogRepo.record(itemId, dedupeKey);
     await reminderFailureRepo.clear(itemId, dedupeKey);
     return true;
@@ -228,7 +248,9 @@ export async function deliverDigest(
       : null;
 
   let body: string;
-  if (cached) {
+  if (options.preview === 'generic') {
+    body = buildDigestBody(items, now).split(' · ')[0].replace('pending today', 'items today');
+  } else if (cached) {
     body = cached.body;
   } else {
     body = buildDigestBody(items, now);

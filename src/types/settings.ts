@@ -10,6 +10,9 @@ export function normalizeTextSize(value: unknown): TextSizePreference {
 
 export type CalendarMode = 'day' | 'week' | 'month' | 'year';
 
+/** Lock-screen preview detail: `full`, `title` (time hidden), or `generic`. */
+export type NotificationPreviewLevel = 'full' | 'title' | 'generic';
+
 export interface Settings {
   key: string;
   value: unknown;
@@ -35,6 +38,11 @@ export interface AppSettings {
    * existing grant.
    */
   notificationsEnabled: boolean;
+  /** `HH:mm` local quiet-hours window (overnight wrap ok); `null`/absent/equal = off. */
+  quietHoursStart?: string | null;
+  quietHoursEnd?: string | null;
+  /** Lock-screen preview detail for device notifications; in-app toasts unaffected. */
+  notificationPreview?: NotificationPreviewLevel;
   defaultView: string;
   calendarMode: CalendarMode;
   /** Local `YYYY-MM-DD` calendar anchor; `''` means today. Day mode ignores it on remount. */
@@ -57,6 +65,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   digestEnabled: false,
   digestTime: '08:00',
   notificationsEnabled: false,
+  quietHoursStart: null,
+  quietHoursEnd: null,
+  notificationPreview: 'full',
   defaultView: 'today',
   calendarMode: 'month',
   calendarAnchor: '',

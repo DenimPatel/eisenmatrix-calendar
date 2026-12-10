@@ -43,6 +43,7 @@ import {
   type AppSettings,
   type Item,
   type List,
+  type NotificationPreviewLevel,
   type TextSizePreference,
   type ThemePreference,
 } from '@/types';
@@ -536,6 +537,56 @@ export function SettingsView() {
             />
           </div>
         </div>
+        <Field label="Quiet hours">
+          <div className="flex items-center gap-2">
+            <input
+              type="time"
+              className="input w-36"
+              aria-label="Quiet hours start"
+              value={settings.quietHoursStart ?? ''}
+              disabled={settings.quietHoursStart == null}
+              onChange={(e) =>
+                void persist({
+                  quietHoursStart: e.target.value,
+                  quietHoursEnd: settings.quietHoursEnd ?? '07:00',
+                })
+              }
+            />
+            <input
+              type="time"
+              className="input w-36"
+              aria-label="Quiet hours end"
+              value={settings.quietHoursEnd ?? ''}
+              disabled={settings.quietHoursEnd == null}
+              onChange={(e) => void persist({ quietHoursEnd: e.target.value })}
+            />
+            <Toggle
+              checked={settings.quietHoursStart != null}
+              label="Quiet hours"
+              onChange={(on) =>
+                void persist(
+                  on
+                    ? { quietHoursStart: '22:00', quietHoursEnd: '07:00' }
+                    : { quietHoursStart: null, quietHoursEnd: null },
+                )
+              }
+            />
+          </div>
+        </Field>
+        <Field label="Notification preview">
+          <Select
+            aria-label="Notification preview"
+            value={settings.notificationPreview ?? 'full'}
+            onChange={(e) =>
+              void persist({ notificationPreview: e.target.value as NotificationPreviewLevel })
+            }
+            options={[
+              { value: 'full', label: 'Full' },
+              { value: 'title', label: 'Title only' },
+              { value: 'generic', label: 'Generic' },
+            ]}
+          />
+        </Field>
       </section>
 
       <RemindersCentre />

@@ -6,7 +6,7 @@ import { createItem, normalizeItem } from '@/domain/itemFactory';
 import { expandOccurrences } from '@/domain/recurrence';
 import type { Toast } from '@/store/useUiStore';
 import type { Item } from '@/types';
-import { DIGEST_TAG, deliver, deliverDigest, undeliveredCount } from './delivery';
+import { DIGEST_TAG, deliver, deliverDigest, maskNotification, undeliveredCount } from './delivery';
 import type { AppNotificationOptions } from './notifications';
 
 /** The real sweep, captured so the mock can be re-armed after `restoreAllMocks`. */
@@ -448,6 +448,64 @@ describe('notificationsEnabled gate', () => {
         duration: 10000,
       },
     ]);
+  });
+});
+
+describe('notification preview masking', () => {
+  it('masks title/body per level', () => {
+    expect(maskNotification('Standup', '09:00 · 2024-06-10', 'full')).toEqual({
+      title: 'Standup',
+      body: '09:00 · 2024-06-10',
+    });
+    expect(maskNotification('Standup', '09:00 · 2024-06-10', 'title')).toEqual({
+      title: 'Standup',
+      body: undefined,
+    });
+    expect(maskNotification('Standup', '09:00 · 2024-06-10', 'generic')).toEqual({
+      title: 'EisenMatrix Calendar',
+      body: 'Reminder',
+    });
+  });
+
+  it('masks only the device card; the toast stays full and records', async () => {
+    let shownTitle = '';
+    let body: string | undefined = 'unset';
+    const capture = async (title: string, options: AppNotificationOptions) => {
+      shownTitle = title;
+      body = options.body;
+      return true;
+    };
+    const base = { pushToast: record, notifyEnabled: true, preview: 'generic' as const };
+    await deliver('Standup', '09:00 · 2024-06-10', ITEM_ID, DEDUPE_KEY, OCC_KEY, 'info', {
+      ...base,
+      show: capture,
+    });
+    expect(shownTitle).toBe('EisenMatrix Calendar');
+    expect(body).toBe('Reminder');
+    expect(toasts).toEqual([]);
+    expect(await reminderLogRepo.wasFired(ITEM_ID, DEDUPE_KEY)).toBe(true);
+    await deliver('Standup', '09:00 · 2024-06-10', ITEM_ID, `${DEDUPE_KEY}::g`, OCC_KEY, 'info', {
+      ...base,
+      show: async () => false,
+      isVisible: () => true,
+    });
+    expect(toasts[0].message).toBe('Standup — 09:00 · 2024-06-10');
+  });
+
+  it('digitises the digest body under Generic', async () => {
+    let body: string | undefined;
+    const day = new Date('2024-06-10T08:00:00');
+    await deliverDigest([item('a')], day, {
+      show: async (_title, options) => {
+        body = options.body;
+        return true;
+      },
+      pushToast: record,
+      isVisible: () => false,
+      notifyEnabled: true,
+      preview: 'generic',
+    });
+    expect(body).toContain('items today');
   });
 });
 

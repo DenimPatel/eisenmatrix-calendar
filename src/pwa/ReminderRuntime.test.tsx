@@ -329,3 +329,28 @@ describe('ReminderRuntime snooze writer', () => {
     expect(window.location.hash).toBe('#/today');
   });
 });
+
+describe('ReminderRuntime quiet hours deferral', () => {
+  it('defers an in-window fire to an absolute reminder at the window end, without delivering', async () => {
+    const id = 'quiet-2300';
+    await itemRepo.create(
+      normalizeItem({
+        ...createItem({ kind: 'task', title: 'Quiet probe', start: formatISODate(new Date()) }),
+        id,
+        reminders: [{ id: 'rel', offsetMinutes: 0 }],
+      }),
+    );
+    await settingsRepo.set('app', {
+      ...DEFAULT_SETTINGS,
+      quietHoursStart: '22:00',
+      quietHoursEnd: '07:00',
+    });
+    await mountRuntime();
+    await settleUntilStored(async () => {
+      const stored = await itemRepo.get(id);
+      expect(stored!.reminders.some((r) => r.label === 'Quiet hours')).toBe(true);
+      expect(stored!.reminders.some((r) => r.id === 'rel')).toBe(true);
+    });
+    await expect(db.reminderLog.count()).resolves.toBe(0);
+  });
+});
