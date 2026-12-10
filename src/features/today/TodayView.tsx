@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   addDays,
+  calendarDaysBetween,
   endOfDay,
   formatDisplayDate,
   formatISODate,
@@ -16,7 +17,12 @@ import { ProgressRing } from '@/components/ui/ProgressRing';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { createItem } from '@/domain/itemFactory';
-import { toggleHabitOccurrence } from '@/domain/itemActions';
+import {
+  patchItem,
+  toggleDone,
+  toggleHabitOccurrence,
+  updateOccurrence,
+} from '@/domain/itemActions';
 import { goalProgress, habitStreak } from '@/domain/stats';
 import { selectNextUp } from '@/domain/nextUp';
 import { parseLocalDate } from '@/lib/date';
@@ -35,6 +41,44 @@ type CollapsibleSection = 'overdue' | 'bills' | 'goals';
 function isBillUnpaid(occ: Occurrence): occ is Occurrence & { item: BillItem } {
   return (
     occ.item.kind === 'bill' && occ.status !== 'cancelled' && !occ.item.data.payments?.[occ.occKey]
+  );
+}
+
+function relativeAgeLabel(occKey: string, today: Date): string {
+  const parsed = parseLocalDate(occKey);
+  if (!parsed) return '';
+  const days = calendarDaysBetween(parsed, today);
+  if (days <= 0) return 'Today';
+  return days === 1 ? 'Yesterday' : `${days}d ago`;
+}
+
+function shiftDateString(value: string, deltaDays: number): string {
+  const parsed = parseLocalDate(value);
+  if (!parsed) return value;
+  const moved = formatISODate(addDays(parsed, deltaDays));
+  return value.includes('T') ? `${moved}${value.slice(10)}` : moved;
+}
+
+async function rescheduleOccurrence(occ: Occurrence, targetKey: string): Promise<void> {
+  const from = parseLocalDate(occ.occKey);
+  const to = parseLocalDate(targetKey);
+  if (!from || !to) return;
+  const delta = calendarDaysBetween(from, to);
+  if (delta === 0) return;
+  const ref = occ.start ?? occ.item.start;
+  const nextStart = `${targetKey}${ref?.includes('T') ? ref.slice(10) : ''}`;
+  if (occ.item.recurrence) {
+    await updateOccurrence(occ.item, occ.occKey, { start: nextStart });
+    return;
+  }
+  await patchItem(
+    occ.item.id,
+    {
+      ...(occ.item.start ? { start: shiftDateString(occ.item.start, delta) } : {}),
+      ...(occ.item.end ? { end: shiftDateString(occ.item.end, delta) } : {}),
+      ...(occ.item.dueAt ? { dueAt: shiftDateString(occ.item.dueAt, delta) } : {}),
+    },
+    { silent: true },
   );
 }
 
@@ -247,20 +291,52 @@ export function TodayView() {
                   {(expanded.overdue ? overdue : overdue.slice(0, OVERDUE_LIMIT)).map((occ) => (
                     <div
                       key={`${occ.item.id}-${occ.occKey}`}
-                      className="flex items-center justify-between gap-2"
+                      className="flex flex-wrap items-center gap-2"
                     >
                       <button
                         type="button"
-                        className="truncate text-sm text-fg hover:text-accent"
+                        className="min-w-0 flex-1 truncate text-left text-sm text-fg hover:text-accent"
                         onClick={() => openEditor(occ.item, occ.occKey)}
                       >
                         {occ.title}
                       </button>
+                      <Badge tone="danger" className="shrink-0">
+                        {relativeAgeLabel(occ.occKey, todayStart)}
+                      </Badge>
                       <span className="shrink-0 text-xs text-rose-600 dark:text-rose-300">
                         {parseLocalDate(occ.occKey)?.toLocaleDateString(undefined, {
                           month: 'short',
                           day: 'numeric',
                         })}
+                      </span>
+                      <span className="flex shrink-0 gap-1">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-11 min-w-11 px-2"
+                          aria-label={`Mark ${occ.title} as done`}
+                          onClick={() => void toggleDone(occ.item, occ.occKey)}
+                        >
+                          Done
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-11 min-w-11 px-2"
+                          aria-label={`Reschedule ${occ.title} to today`}
+                          onClick={() => void rescheduleOccurrence(occ, formatISODate(todayStart))}
+                        >
+                          Today
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-11 min-w-11 px-2"
+                          aria-label={`Reschedule ${occ.title} to tomorrow`}
+                          onClick={() => void rescheduleOccurrence(occ, tomorrowKey)}
+                        >
+                          Tomorrow
+                        </Button>
                       </span>
                     </div>
                   ))}

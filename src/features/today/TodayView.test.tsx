@@ -5,7 +5,8 @@ import { createRoot } from 'react-dom/client';
 import { TodayView } from './TodayView';
 import { db } from '@/db/schema';
 import { createItem } from '@/domain/itemFactory';
-import { addDays, formatISODate, todayKey } from '@/lib/date';
+import { expandOccurrences } from '@/domain/recurrence';
+import { addDays, formatISODate, parseLocalDate, todayKey } from '@/lib/date';
 import { useUiStore } from '@/store/useUiStore';
 import type { Frequency, Item, ItemStatus } from '@/types';
 
@@ -658,6 +659,136 @@ describe('TodayView empty-state action (#197)', () => {
     expect(editor.open).toBe(true);
     expect(editor.item?.kind).toBe('task');
     expect(editor.item?.start).toBe(todayKey());
+    await mounted.unmount();
+  });
+});
+
+describe('TodayView overdue triage (#163)', () => {
+  const waitForLabel = waitForHabitToggle;
+  const day = (offset: number) => formatISODate(addDays(new Date(), offset));
+
+  async function waitUntil(check: () => boolean | Promise<boolean>): Promise<void> {
+    for (let attempt = 0; attempt < 200; attempt++) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      });
+      if (await check()) return;
+    }
+    throw new Error('condition never became true');
+  }
+
+  it('labels age, title opens editor, Done removes the row and decrements the count', async () => {
+    const plain = createItem({
+      kind: 'task',
+      title: 'Triage plain',
+      start: `${day(-1)}T09:00`,
+      end: `${day(-1)}T10:00`,
+      allDay: false,
+    });
+    await db.items.bulkPut([
+      plain,
+      createItem({ kind: 'task', title: 'Triage keep', start: day(-3) }),
+      createItem({ kind: 'task', title: 'Today done', start: todayKey(), status: 'done' }),
+      createItem({ kind: 'task', title: 'Today open', start: todayKey() }),
+    ]);
+    const mounted = await mount(<TodayView />);
+    await waitForText(mounted.host, 'Overdue2');
+    expect(mounted.host.textContent).toContain('Yesterday');
+    expect(mounted.host.textContent).toContain('3d ago');
+
+    const done = await waitForLabel(mounted.host, 'Mark Triage plain as done');
+    expect(done.className).toContain('h-11');
+    expect(done.className).toContain('min-w-11');
+    const title = Array.from(mounted.host.querySelectorAll('button')).find(
+      (el) => el.textContent?.trim() === 'Triage plain',
+    )!;
+    expect(title.contains(done)).toBe(false);
+
+    await act(async () => title.click());
+    expect(useUiStore.getState().editor.open).toBe(true);
+    expect(useUiStore.getState().editor.item?.id).toBe(plain.id);
+    useUiStore.getState().closeEditor();
+
+    await act(async () => done.click());
+    await waitUntil(
+      () =>
+        sectionByTitle(mounted.host, 'Overdue')?.querySelector('h2')?.textContent === 'Overdue1' &&
+        !sectionByTitle(mounted.host, 'Overdue')?.textContent?.includes('Triage plain'),
+    );
+    expect((await db.items.get(plain.id))?.occurrences[day(-1)]?.status).toBe('done');
+    expect(mounted.host.textContent).toContain('1/2 done');
+    expect(mounted.host.textContent).toContain('Completed (1)');
+    await mounted.unmount();
+  });
+
+  it('Tomorrow on a recurring item shifts only that occurrence', async () => {
+    const occKey = day(-3);
+    const base = createItem({
+      kind: 'task',
+      title: 'Triage recur',
+      start: `${occKey}T09:00`,
+      allDay: false,
+      recurrence: {
+        freq: 'weekly',
+        interval: 1,
+        weekStartsOn: 1,
+        byWeekday: [parseLocalDate(occKey)!.getDay()],
+        exceptions: [],
+        overrides: {},
+      },
+    });
+    await db.items.bulkPut([base]);
+    const mounted = await mount(<TodayView />);
+    await waitForText(mounted.host, '3d ago');
+    await act(async () =>
+      (await waitForLabel(mounted.host, 'Reschedule Triage recur to tomorrow')).click(),
+    );
+    await waitUntil(
+      async () =>
+        (await db.items.get(base.id))?.recurrence?.overrides?.[occKey]?.start === `${day(1)}T09:00`,
+    );
+    const stored = (await db.items.get(base.id))!;
+    expect(stored.start).toBe(base.start);
+    expect(stored.dueAt).toBe(base.dueAt);
+    expect(stored.recurrence?.exceptions).toEqual([]);
+    expect(Object.keys(stored.recurrence?.overrides ?? {})).toEqual([occKey]);
+    const siblingDate = parseLocalDate(day(4))!;
+    const sibling = expandOccurrences(stored, siblingDate, siblingDate);
+    expect(sibling.map((o) => [o.occKey, o.start])).toEqual([[day(4), `${day(4)}T09:00`]]);
+    await waitUntil(
+      () =>
+        !sectionByTitle(mounted.host, 'Overdue') &&
+        !!sectionByTitle(mounted.host, 'Tomorrow')?.textContent?.includes('Triage recur'),
+    );
+    await mounted.unmount();
+  });
+
+  it('Today on a non-recurring item preserves time, duration and due offset', async () => {
+    const item = createItem({
+      kind: 'task',
+      title: 'Triage plain today',
+      start: `${day(-1)}T09:00`,
+      end: `${day(-1)}T10:30`,
+      dueAt: `${day(-1)}T17:00`,
+      allDay: false,
+    });
+    await db.items.bulkPut([item]);
+    const mounted = await mount(<TodayView />);
+    await waitForText(mounted.host, 'Yesterday');
+    await act(async () =>
+      (await waitForLabel(mounted.host, 'Reschedule Triage plain today to today')).click(),
+    );
+    await waitUntil(async () => (await db.items.get(item.id))?.start === `${todayKey()}T09:00`);
+    const stored = (await db.items.get(item.id))!;
+    expect(stored.end).toBe(`${todayKey()}T10:30`);
+    expect(stored.dueAt).toBe(`${todayKey()}T17:00`);
+    await waitUntil(
+      () =>
+        !sectionByTitle(mounted.host, 'Overdue') &&
+        !!sectionByTitle(mounted.host, "Today's agenda")?.textContent?.includes(
+          'Triage plain today',
+        ),
+    );
     await mounted.unmount();
   });
 });
