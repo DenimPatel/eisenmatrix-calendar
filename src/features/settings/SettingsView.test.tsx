@@ -1063,3 +1063,52 @@ describe('SettingsView storage warning', () => {
     await unmount(mounted);
   });
 });
+
+describe('SettingsView default view control', () => {
+  function defaultViewSelect(host: HTMLElement): HTMLSelectElement {
+    const select = Array.from(host.querySelectorAll('select')).find((el) =>
+      Array.from(el.options).some((option) => option.value === 'calendar'),
+    );
+    expect(select).toBeDefined();
+    return select!;
+  }
+
+  beforeEach(async () => {
+    await db.settings.clear();
+    await settingsRepo.set('app', { ...DEFAULT_SETTINGS });
+  });
+
+  it('lists nav destinations except Settings and persists the choice', async () => {
+    const mounted = await mountSettings();
+    await drain();
+
+    const select = defaultViewSelect(mounted.host);
+    expect(Array.from(select.options).map((option) => option.value)).toEqual([
+      'today',
+      'calendar',
+      'matrix',
+      'lists',
+      'goals',
+      'habits',
+      'bills',
+      'shopping',
+      'notes',
+    ]);
+    expect(select.value).toBe('today');
+
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setter.call(select, 'calendar');
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await vi.waitFor(async () =>
+      expect((await settingsRepo.get<AppSettings>('app', DEFAULT_SETTINGS)).defaultView).toBe(
+        'calendar',
+      ),
+    );
+    await drain();
+
+    expect(defaultViewSelect(mounted.host).value).toBe('calendar');
+    await unmount(mounted);
+  });
+});
