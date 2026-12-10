@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { axe } from 'vitest-axe';
 import { ItemEditorSheet } from './ItemEditorSheet';
 import { db } from '@/db/schema';
 import { itemRepo } from '@/db/repository';
@@ -195,6 +196,13 @@ afterAll(async () => {
 });
 
 describe('ItemEditorSheet', () => {
+  it('has no axe violations when open', async () => {
+    useUiStore.getState().openEditor(createItem({ kind: 'task', title: 'Buy milk' }));
+    const mounted = await mountEditor();
+    expect(await axe(mounted.host)).toHaveNoViolations();
+    await mounted.unmount();
+  });
+
   it('focuses the title input on open', async () => {
     const opener = document.createElement('button');
     opener.type = 'button';
