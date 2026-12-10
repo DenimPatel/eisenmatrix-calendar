@@ -1021,3 +1021,156 @@ describe('ItemEditorSheet save validation and due preservation', () => {
     await mounted.unmount();
   });
 });
+
+describe('ItemEditorSheet checklist and subtask reorder/edit (#179)', () => {
+  async function clickByLabel(host: HTMLElement, label: string) {
+    let btn = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    for (let i = 0; i < 25 && !btn; i++) {
+      await tick();
+      btn = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    }
+    expect(btn, label).not.toBeNull();
+    await act(async () => {
+      btn!.click();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    return btn!;
+  }
+
+  function checklistItem(texts: string[]): Item {
+    const item = createItem({ kind: 'task', title: 'Plan' });
+    item.checklist = texts.map((text, i) => ({ id: `c${i}`, text, done: false }));
+    return item;
+  }
+
+  async function titledChildren(parentId: string, titles: string[]): Promise<Item[]> {
+    const children = titles.map((title, i) => {
+      const child = createItem({ kind: 'task', title, parentId });
+      child.order = i;
+      return child;
+    });
+    for (const child of children) await itemRepo.create(child);
+    return children;
+  }
+
+  const titlesByOrder = async (parentId: string) =>
+    (await itemRepo.children(parentId)).sort((a, b) => a.order - b.order).map((c) => c.title);
+
+  it('reorders checklist entries with 44px buttons and persists order after save', async () => {
+    const item = checklistItem(['Alpha', 'Beta', 'Gamma']);
+    await itemRepo.create(item);
+    useUiStore.getState().openEditor(item);
+    const mounted = await mountEditor();
+
+    const up = await clickByLabel(mounted.host, 'Move Beta up');
+    expect(up.className).toContain('h-11');
+    expect(up.className).toContain('w-11');
+    const values = [...mounted.host.querySelectorAll<HTMLInputElement>('input.input')]
+      .map((i) => i.value)
+      .filter((v) => ['Alpha', 'Beta', 'Gamma'].includes(v));
+    expect(values).toEqual(['Beta', 'Alpha', 'Gamma']);
+
+    await clickButton(mounted.host, 'Save');
+    expect((await itemRepo.get(item.id))!.checklist.map((c) => c.text)).toEqual([
+      'Beta',
+      'Alpha',
+      'Gamma',
+    ]);
+    await mounted.unmount();
+  });
+
+  it('saves inline checklist text edits', async () => {
+    const item = checklistItem(['Alpha', 'Beta']);
+    await itemRepo.create(item);
+    useUiStore.getState().openEditor(item);
+    const mounted = await mountEditor();
+
+    const input = mounted.host.querySelector<HTMLInputElement>(
+      'input[aria-label="Edit checklist item: Alpha"]',
+    )!;
+    expect(input).not.toBeNull();
+    await editInput(input, 'Alpha edited');
+    await clickButton(mounted.host, 'Save');
+
+    expect((await itemRepo.get(item.id))!.checklist.map((c) => c.text)).toEqual([
+      'Alpha edited',
+      'Beta',
+    ]);
+    await mounted.unmount();
+  });
+
+  it('reorders subtasks on save, and discard reverts a pending reorder', async () => {
+    const item = checklistItem([]);
+    await itemRepo.create(item);
+    await titledChildren(item.id, ['First', 'Second', 'Third']);
+    useUiStore.getState().openEditor(item);
+    const mounted = await mountEditor();
+
+    await clickByLabel(mounted.host, 'Move Second up');
+    await clickButton(mounted.host, 'Cancel');
+    expect(confirmation(mounted.host).textContent).toContain('Discard unsaved changes?');
+    await clickButton(mounted.host, 'Discard changes');
+    expect(await titlesByOrder(item.id)).toEqual(['First', 'Second', 'Third']);
+
+    useUiStore.getState().openEditor((await itemRepo.get(item.id))!);
+    await tick();
+    await clickByLabel(mounted.host, 'Move Second up');
+    await clickButton(mounted.host, 'Save');
+    let titles = await titlesByOrder(item.id);
+    for (let i = 0; i < 25 && titles.join() !== 'Second,First,Third'; i++) {
+      await tick();
+      titles = await titlesByOrder(item.id);
+    }
+    expect(titles).toEqual(['Second', 'First', 'Third']);
+    await mounted.unmount();
+  });
+
+  it('disables checklist and subtask reorder/edit controls in occurrence scope', async () => {
+    const item = recurringItem();
+    item.checklist = [
+      { id: 'a', text: 'Alpha', done: false },
+      { id: 'b', text: 'Beta', done: false },
+    ];
+    await itemRepo.create(item);
+    await titledChildren(item.id, ['First', 'Second']);
+    useUiStore.getState().openEditor(item, '2026-07-20');
+    const mounted = await mountEditor();
+
+    const moveBtn = (label: string) =>
+      mounted.host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+    const textInput = mounted.host.querySelector<HTMLInputElement>(
+      'input[aria-label="Edit checklist item: Alpha"]',
+    )!;
+    const titleBtn = [...mounted.host.querySelectorAll('button')].find(
+      (b) => b.textContent === 'First',
+    )!;
+    expect(isFieldDisabled(moveBtn('Move Beta up'))).toBe(true);
+    expect(isFieldDisabled(moveBtn('Move Second up'))).toBe(true);
+    expect(isFieldDisabled(textInput)).toBe(true);
+    expect(isFieldDisabled(titleBtn)).toBe(true);
+
+    // Forced clicks cannot reach the series while scoped to one occurrence.
+    await clickByLabel(mounted.host, 'Move Beta up');
+    await clickByLabel(mounted.host, 'Move Second up');
+    await clickButton(mounted.host, 'Save');
+    const saved = (await itemRepo.get(item.id))!;
+    expect(saved.checklist.map((c) => c.text)).toEqual(['Alpha', 'Beta']);
+    expect(saved.recurrence?.overrides).toEqual({});
+    expect(await titlesByOrder(item.id)).toEqual(['First', 'Second']);
+    await mounted.unmount();
+  });
+
+  it('opens the child editor from a subtask title', async () => {
+    const item = checklistItem([]);
+    await itemRepo.create(item);
+    const [child] = await titledChildren(item.id, ['Write notes']);
+    useUiStore.getState().openEditor(item);
+    const mounted = await mountEditor();
+
+    await clickButton(mounted.host, 'Write notes');
+    expect(useUiStore.getState().editor.open).toBe(true);
+    expect(useUiStore.getState().editor.item?.id).toBe(child.id);
+    expect(mounted.host.querySelector<HTMLInputElement>('input.input')!.value).toBe('Write notes');
+    await mounted.unmount();
+  });
+});
