@@ -13,8 +13,8 @@ permissions:
   contents: read
 
 jobs:
-  gate:
-    name: Typecheck, lint, test, build
+  checks:
+    name: Typecheck, lint and format
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -50,6 +50,23 @@ jobs:
       - name: Format check
         run: npm run format:check
 
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
       - name: Test
         run: npm run test
 
@@ -57,5 +74,48 @@ jobs:
         continue-on-error: true
         run: npm run test:coverage
 
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
       - name: Build
         run: npm run build
+
+  gate:
+    name: Typecheck, lint, test, build
+    if: ${{ always() }}
+    needs: [checks, test, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Verify all CI jobs succeeded
+        env:
+          CHECKS_RESULT: ${{ needs.checks.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
+        run: |
+          failed=0
+          for pair in "checks:$CHECKS_RESULT" "test:$TEST_RESULT" "build:$BUILD_RESULT"; do
+            job="${pair%%:*}"
+            result="${pair#*:}"
+            if [ "$result" != "success" ]; then
+              echo "::error::$job did not succeed (result: $result)"
+              failed=1
+            else
+              echo "$job: $result"
+            fi
+          done
+          exit "$failed"
