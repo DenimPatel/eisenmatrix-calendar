@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '@/db/schema';
 import { itemRepo } from '@/db/repository';
+import { resolveOccurrenceStatus } from '@/domain/recurrence';
 import { createItem, normalizeItem } from '@/domain/itemFactory';
 import { formatISODate } from '@/lib/date';
 import { useUiStore } from '@/store/useUiStore';
@@ -99,6 +100,16 @@ describe('in-app reminder toast actions', () => {
     await settleUntil(async () => {
       const stored = await itemRepo.get('toast-actions');
       expect(stored!.occurrences[occKey]?.status).toBe('done');
+    });
+    const done = await itemRepo.get('toast-actions');
+    const historyLen = done!.history.length;
+    const toastsBefore = useUiStore.getState().toasts.length;
+    await actOnToast('Done');
+    await settleUntil(async () => {
+      const s = await itemRepo.get('toast-actions');
+      expect(resolveOccurrenceStatus(s!, occKey).status).toBe('done');
+      expect(s!.history).toHaveLength(historyLen);
+      expect(useUiStore.getState().toasts.length).toBe(toastsBefore);
     });
     await actOnToast('Open');
     await settleUntil(() => {
