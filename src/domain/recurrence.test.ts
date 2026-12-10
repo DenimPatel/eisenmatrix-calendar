@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { addDays } from 'date-fns';
 import {
   expandOccurrences,
   hasOccurrenceOnOrAfter,
@@ -8,7 +9,7 @@ import {
   splitSeries,
 } from './recurrence';
 import { createItem } from './itemFactory';
-import { parseLocalDate } from '@/lib/date';
+import { formatISODate, parseLocalDate } from '@/lib/date';
 import type { Item, RecurrenceRule } from '@/types';
 
 function makeItem(start: string, rule?: Partial<RecurrenceRule> | null): Item {
@@ -668,6 +669,164 @@ describe('hasOccurrenceOnOrAfter', () => {
       true,
     );
     expect(hasOccurrenceOnOrAfter(makeItem('2024-01-01'), '2024-01-01')).toBe(false);
+  });
+});
+
+/**
+ * Daily jump equivalence: expanding a late window must equal filtering a
+ * from-series-start expansion (steps = 0 there, i.e. the original walk) to
+ * the window. `byWeekday` is ignored by the daily branch (weekly-only), so
+ * subsets are varied to pin that it does not shift phase.
+ */
+describe('daily window jump equivalence', () => {
+  const START = '2024-01-01'; // a Monday
+  const baseDay = parseLocalDate(START)!;
+
+  function keyAt(offsetDays: number): string {
+    return formatISODate(addDays(baseDay, offsetDays));
+  }
+
+  function bruteForce(item: Item, offsets: number[], wideDays = 60) {
+    const from = new Date(`${START}T00:00:00`);
+    const to = addDays(from, wideDays);
+    return expandOccurrences(item, from, to)
+      .filter((o) => offsets.some((d) => o.occKey === keyAt(d)))
+      .map((o) => ({ occKey: o.occKey, start: o.start, end: o.end }));
+  }
+
+  function jumped(item: Item, offsets: number[]) {
+    return offsets.map((d) => {
+      const day = addDays(baseDay, d);
+      return expandOccurrences(item, day, day).map((o) => ({
+        occKey: o.occKey,
+        start: o.start,
+        end: o.end,
+      }));
+    });
+  }
+
+  function tot(offset: number) {
+    return { occKey: keyAt(offset), start: keyAt(offset), end: null };
+  }
+
+  const OFFSETS = [0, 1, 30, 31, 400, 730];
+  const INTERVALS = [1, 2, 3, 7];
+  const WEEKDAYS: Array<number[] | undefined> = [undefined, [1], [2, 4], [0, 6]];
+
+  it('matches the walked expansion for intervals × byWeekday subsets × window offsets', () => {
+    let checked = 0;
+    for (const interval of INTERVALS) {
+      for (const byWeekday of WEEKDAYS) {
+        const item = makeItem(START, {
+          freq: 'daily',
+          interval,
+          ...(byWeekday ? { byWeekday } : {}),
+        });
+        const expected = bruteForce(item, OFFSETS, 1000);
+        const actual = jumped(item, OFFSETS).flat();
+        expect(actual, `i${interval} byWeekday ${byWeekday}`).toEqual(expected);
+        checked += expected.length;
+      }
+    }
+    expect(checked).toBeGreaterThan(20);
+  });
+
+  it('keeps count exact when the window starts mid-series and when count exhausts before it', () => {
+    for (const interval of INTERVALS) {
+      for (const count of [0, 1, 5, 35, 210]) {
+        const item = makeItem(START, { freq: 'daily', interval, count });
+        expect(jumped(item, [30, 400]), `i${interval} n${count}`).toEqual([
+          bruteForce(item, [30], 1000),
+          bruteForce(item, [400], 1000),
+        ]);
+      }
+    }
+  });
+
+  it('keeps until exact and exceptions-in-skipped-region consuming count', () => {
+    const untilItem = makeItem(START, {
+      freq: 'daily',
+      interval: 2,
+      until: keyAt(400),
+    });
+    expect(jumped(untilItem, [399, 400, 401])).toEqual([
+      bruteForce(untilItem, [399], 1000),
+      bruteForce(untilItem, [400], 1000),
+      [],
+    ]);
+
+    const excItem = makeItem(START, {
+      freq: 'daily',
+      interval: 1,
+      count: 6,
+      exceptions: [keyAt(2)],
+    });
+    // The skipped day consumes count: the series ends at offset 5, not 6.
+    expect(jumped(excItem, [5, 6])).toEqual([[tot(5)], []]);
+    expect(bruteForce(excItem, [0, 1, 3, 4, 5])).toEqual([tot(0), tot(1), tot(3), tot(4), tot(5)]);
+  });
+
+  it('keeps time-of-day, allDay and duration from the anchor after the jump', () => {
+    const timed = createItem({
+      kind: 'event',
+      title: 'Standup',
+      start: '2024-01-01T09:30',
+      end: '2024-01-01T10:15',
+      allDay: false,
+    });
+    timed.recurrence = {
+      freq: 'daily',
+      interval: 3,
+      weekStartsOn: 1,
+      exceptions: [],
+      overrides: {},
+    };
+    const occ = expandOccurrences(timed, addDays(baseDay, 400), addDays(baseDay, 402));
+    expect(occ.map((o) => o.start)).toContain(`${keyAt(402)}T09:30`);
+    for (const o of occ) {
+      expect(o.start).toMatch(/T09:30$/);
+      expect(o.end).toMatch(/T10:15$/);
+      expect(o.allDay).toBe(false);
+    }
+  });
+
+  it('finds a pre-window candidate moved into the window by an override', () => {
+    const item = makeItem(START, {
+      freq: 'daily',
+      interval: 2,
+      overrides: { [keyAt(30)]: { start: keyAt(400) } },
+    });
+    const occ = expandOccurrences(item, addDays(baseDay, 400), addDays(baseDay, 400));
+    expect(occ.map((o) => o.occKey)).toContain(keyAt(30));
+  });
+
+  it('agrees with the walk on hasOccurrenceOnOrAfter for daily bounds', () => {
+    const counted = makeItem(START, { freq: 'daily', interval: 3, count: 10 });
+    expect(hasOccurrenceOnOrAfter(counted, keyAt(27))).toBe(true);
+    expect(hasOccurrenceOnOrAfter(counted, keyAt(28))).toBe(false);
+    const bounded = makeItem(START, { freq: 'daily', interval: 2, until: keyAt(400) });
+    expect(hasOccurrenceOnOrAfter(bounded, keyAt(400))).toBe(true);
+    expect(hasOccurrenceOnOrAfter(bounded, keyAt(401))).toBe(false);
+  });
+
+  it('expands a 20-year-old daily series in window time, not series age', () => {
+    const oldItem = makeItem(START, { freq: 'daily', interval: 1 });
+    const todayItem = makeItem(keyAt(7300), { freq: 'daily', interval: 1 });
+    const day = addDays(baseDay, 7300);
+    const oldResult = expandOccurrences(oldItem, day, day);
+    const todayResult = expandOccurrences(todayItem, day, day);
+    expect(oldResult.map((o) => o.occKey)).toEqual(todayResult.map((o) => o.occKey));
+
+    const measure = (item: Item, from: Date) => {
+      const t0 = performance.now();
+      for (let i = 0; i < 200; i++) expandOccurrences(item, from, from);
+      return performance.now() - t0;
+    };
+    const oldMs = measure(oldItem, day);
+    const todayMs = measure(todayItem, day);
+    // Not wall-clock-alone: loop-starts-at-jump guarantees O(window); ratio is a
+    // coarse sanity bound with generous headroom for CI noise.
+    expect(oldMs).toBeLessThan(Math.max(todayMs * 4, todayMs + 50));
   });
 });
 

@@ -2,6 +2,10 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { axe } from 'vitest-axe';
+import * as axeMatchers from 'vitest-axe/matchers';
+
+expect.extend(axeMatchers);
 import { Sheet } from './Sheet';
 
 declare global {
@@ -60,6 +64,16 @@ afterEach(() => {
 });
 
 describe('Sheet', () => {
+  it('has no axe violations when open', async () => {
+    const mounted = await mount(
+      <Sheet open onClose={() => undefined} title="Edit task" subtitle="Due tomorrow">
+        <p>Body</p>
+      </Sheet>,
+    );
+    expect(await axe(mounted.host)).toHaveNoViolations();
+    await mounted.unmount();
+  });
+
   it('uses the visible title as its accessible name and subtitle as its description', async () => {
     const mounted = await mount(
       <Sheet open onClose={() => undefined} title="Edit task" subtitle="Due tomorrow">

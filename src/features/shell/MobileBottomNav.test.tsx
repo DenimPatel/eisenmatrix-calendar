@@ -3,6 +3,10 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { axe } from 'vitest-axe';
+import * as axeMatchers from 'vitest-axe/matchers';
+
+expect.extend(axeMatchers);
 import { MobileBottomNav } from './MobileBottomNav';
 import { NAV_ITEMS } from './nav';
 import { ToastHost } from '@/components/ui/ToastHost';
@@ -168,6 +172,12 @@ async function mountNavWithToasts() {
 }
 
 describe('MobileBottomNav', () => {
+  it('has no axe violations', async () => {
+    const nav = await mountNav();
+    expect(await axe(nav.host)).toHaveNoViolations();
+    await nav.unmount();
+  });
+
   it('renders every destination as a focusable link, in nav order', async () => {
     const nav = await mountNav();
 

@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { useItems, useSetting } from '@/hooks/useData';
 import { itemRepo, reminderFailureRepo, reminderLogRepo } from '@/db/repository';
-import { patchItem, pruneItemReminders, toggleDone } from '@/domain/itemActions';
+import { markDone, patchItem, pruneItemReminders } from '@/domain/itemActions';
+import { isOccKey } from '@/domain/completeOccurrence';
 import { newId } from '@/lib/id';
 import { reportFailure } from '@/lib/reportFailure';
 import { upcomingReminders, withSnooze, quietWindowEnd } from '@/domain/reminders';
@@ -140,7 +141,10 @@ export function ReminderRuntime() {
           );
           pushToast({ message: `Snoozed for ${minutes} minutes`, tone: 'info' });
         }),
-      done: (itemId, occKey) => withItem(itemId, (item) => toggleDone(item, occKey)),
+      done: (itemId, occKey) =>
+        withItem(itemId, async (item) => {
+          await markDone(item, occKey);
+        }),
       open: (itemId, occKey) => withItem(itemId, async (item) => openEditor(item, occKey)),
     };
 
@@ -251,8 +255,8 @@ export function ReminderRuntime() {
         .get(data.itemId)
         .then(async (item) => {
           if (!item) return;
-          if (data.action === 'done' && data.occKey) {
-            await toggleDone(item, data.occKey);
+          if (data.action === 'done' && isOccKey(data.occKey)) {
+            await markDone(item, data.occKey);
             return;
           }
           if (data.action?.startsWith('snooze-')) {
@@ -307,6 +311,25 @@ export function ReminderRuntime() {
 
   useEffect(() => {
     void notificationPermission();
+    void (async () => {
+      try {
+        const url = new URL(window.location.href);
+        if (!url.hash.includes('?')) return;
+        const params = new URLSearchParams(url.hash.slice(url.hash.indexOf('?') + 1));
+        const itemId = params.get('itemId') ?? undefined;
+        const occKey = params.get('occKey') ?? undefined;
+        const carriedAction = params.get('action') ?? undefined;
+        url.hash = url.hash.slice(0, url.hash.indexOf('?'));
+        window.history.replaceState(null, '', url.toString());
+        const item = itemId ? await itemRepo.get(itemId) : undefined;
+        if (item && carriedAction === 'done' && isOccKey(occKey)) await markDone(item, occKey);
+      } catch (error) {
+        reportFailure('A carried notification action could not be applied.', error, {
+          level: 'debug',
+          toast: false,
+        });
+      }
+    })();
     ignorePruneFailure(() => reminderLogRepo.pruneBefore(Date.now() - 30 * 24 * 60 * 60 * 1000));
     // Failure rows are kept long enough to be surfaced after the reminder aged out of the
     // retry window, then dropped so the pending count cannot grow without bound.

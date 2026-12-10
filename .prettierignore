@@ -9,3 +9,5 @@ package-lock.json
 .improve
 .playwright-mcp
 improve.md
+test-results
+playwright-report

@@ -2,6 +2,10 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { axe } from 'vitest-axe';
+import * as axeMatchers from 'vitest-axe/matchers';
+
+expect.extend(axeMatchers);
 import { TodayView } from './TodayView';
 import { WeeklyReview, type WeeklyReviewProps } from './WeeklyReview';
 import type { WeeklyReviewStats } from '@/domain/stats';
@@ -87,6 +91,18 @@ afterAll(async () => {
 });
 
 describe('TodayView habit rendering', () => {
+  it('has no axe violations', async () => {
+    const journal = habit('Journal');
+    await db.items.bulkPut([
+      createItem({ kind: 'task', title: 'Write report', start: todayKey() }),
+      journal,
+    ]);
+    const mounted = await mount(<TodayView />);
+    await waitForText(mounted.host, '0/1 done');
+    expect(await axe(mounted.host)).toHaveNoViolations();
+    await mounted.unmount();
+  });
+
   it('renders a daily habit only in the Habits panel and counts only agenda items', async () => {
     const journal = habit('Journal');
     await db.items.bulkPut([

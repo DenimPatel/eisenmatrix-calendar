@@ -2,6 +2,10 @@
 import { act, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { axe } from 'vitest-axe';
+import * as axeMatchers from 'vitest-axe/matchers';
+
+expect.extend(axeMatchers);
 import { Dialog, ConfirmDialog } from './Dialog';
 import { Sheet } from './Sheet';
 import { useUiStore } from '@/store/useUiStore';
@@ -158,6 +162,23 @@ function SheetAndDialogStack() {
 }
 
 describe('Dialog', () => {
+  it('has no axe violations when open', async () => {
+    const mounted = await mount(
+      <Dialog
+        open
+        onClose={() => undefined}
+        title="Keyboard shortcuts"
+        description="Press a key to run a command."
+        size="sm"
+        footer={<button type="button">Footer</button>}
+      >
+        <p>Body</p>
+      </Dialog>,
+    );
+    expect(await axe(mounted.host)).toHaveNoViolations();
+    await mounted.unmount();
+  });
+
   function accessibleName(host: HTMLElement): string {
     const dialog = host.querySelector<HTMLElement>('[role="dialog"]');
     const labelledBy = dialog?.getAttribute('aria-labelledby');

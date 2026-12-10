@@ -3,11 +3,14 @@ import {
   Archive,
   ArchiveRestore,
   ArrowUpDown,
+  Check,
   CheckCircle2,
   ListTodo,
+  Pencil,
   Plus,
   Search,
   Trash2,
+  X,
 } from 'lucide-react';
 import { useItems, useLists } from '@/hooks/useData';
 import { useUiStore, type Filters } from '@/store/useUiStore';
@@ -15,6 +18,7 @@ import { Droppable } from '@/features/shell/Droppable';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Checkbox, Select } from '@/components/ui/Form';
+import { ConfirmDialog } from '@/components/ui/Dialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { createItem } from '@/domain/itemFactory';
 import {
@@ -27,7 +31,7 @@ import {
   restoreItems,
   toggleDone,
 } from '@/domain/itemActions';
-import { listRepo } from '@/db/repository';
+import { listRepo, itemRepo } from '@/db/repository';
 import { newId } from '@/lib/id';
 import { quadrantOf, priorityScore } from '@/domain/eisenhower';
 import { countActiveFilters, matchesFilters } from '@/domain/filters';
@@ -69,6 +73,11 @@ export function ListView() {
   const [sortAsc, setSortAsc] = useState(true);
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [newListName, setNewListName] = useState('');
+  const [renamingListId, setRenamingListId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [deletingList, setDeletingList] = useState<List | null>(null);
+  const renameInputRef = useRef<HTMLInputElement>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [hideCompleted, setHideCompleted] = useState(false);
   const [inlineOpen, setInlineOpen] = useState(false);
@@ -174,7 +183,7 @@ export function ListView() {
       kind: 'project',
       color: 'accent',
       icon: 'list',
-      order: lists.length,
+      order: lists.length ? Math.max(...lists.map((l) => l.order)) + 1 : 0,
       archivedAt: null,
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -182,6 +191,46 @@ export function ListView() {
     await listRepo.create(list);
     setNewListName('');
     setFilters({ listId: list.id });
+  };
+
+  const startRename = (list: List) => {
+    setRenamingListId(list.id);
+    setRenameDraft(list.name);
+    setRenameError(null);
+  };
+
+  const cancelRename = () => {
+    setRenamingListId(null);
+    setRenameDraft('');
+    setRenameError(null);
+  };
+
+  const saveRename = async () => {
+    if (!renamingListId) return;
+    const name = renameDraft.trim();
+    const error = !name
+      ? 'List name must be non-empty.'
+      : name.length > 120
+        ? 'List name must be at most 120 characters.'
+        : null;
+    if (error) return setRenameError(error);
+    await listRepo.update(renamingListId, { name });
+    cancelRename();
+  };
+
+  const deletingItemCount = deletingList
+    ? items.filter((i) => i.listId === deletingList.id).length
+    : 0;
+
+  const confirmDeleteList = async () => {
+    if (!deletingList) return;
+    const listId = deletingList.id;
+    const affected = items.filter((i) => i.listId === listId);
+    if (affected.length)
+      await itemRepo.updateMany(affected.map((i) => ({ id: i.id, patch: { listId: null } })));
+    await listRepo.remove(listId);
+    setDeletingList(null);
+    if (filters.listId === listId) setFilters({ listId: null });
   };
 
   const allSelected = filtered.length > 0 && filtered.every((i) => selection.has(i.id));
@@ -230,8 +279,9 @@ export function ListView() {
     openEditor(createItem({ kind: 'task', start: formatISODate(new Date()) }));
 
   useEffect(() => {
+    if (renamingListId) renameInputRef.current?.focus();
     if (inlineOpen) inlineInputRef.current?.focus();
-  }, [inlineOpen]);
+  }, [renamingListId, inlineOpen]);
 
   const endInline = () => {
     setInlineOpen(false);
@@ -290,12 +340,76 @@ export function ListView() {
             className="rounded-lg"
             activeClassName="ring-1 ring-accent"
           >
-            <ListButton
-              active={activeListId === list.id}
-              onClick={() => setFilters({ listId: list.id })}
-              label={list.name}
-              progress={progressFor(liveItems.filter((i) => i.listId === list.id))}
-            />
+            {renamingListId === list.id ? (
+              <div className="px-1 py-1">
+                <div className="flex items-center gap-1">
+                  <input
+                    ref={renameInputRef}
+                    className="input h-8 min-w-0 flex-1 text-sm"
+                    aria-label="List name"
+                    value={renameDraft}
+                    onChange={(e) => {
+                      setRenameDraft(e.target.value);
+                      setRenameError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void saveRename();
+                      else if (e.key === 'Escape') cancelRename();
+                    }}
+                  />
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8 shrink-0"
+                    aria-label="Save list name"
+                    onClick={() => void saveRename()}
+                  >
+                    <Check size={14} />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8 shrink-0"
+                    aria-label="Cancel rename"
+                    onClick={cancelRename}
+                  >
+                    <X size={14} />
+                  </Button>
+                </div>
+                {renameError && (
+                  <p role="alert" className="mt-1 text-xs text-rose-600 dark:text-rose-400">
+                    {renameError}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="flex items-center gap-1">
+                <ListButton
+                  active={activeListId === list.id}
+                  onClick={() => setFilters({ listId: list.id })}
+                  label={list.name}
+                  progress={progressFor(liveItems.filter((i) => i.listId === list.id))}
+                />
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-8 shrink-0"
+                  aria-label={`Rename list ${list.name}`}
+                  onClick={() => startRename(list)}
+                >
+                  <Pencil size={14} />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-8 shrink-0"
+                  aria-label={`Delete list ${list.name}`}
+                  onClick={() => setDeletingList(list)}
+                >
+                  <Trash2 size={14} />
+                </Button>
+              </div>
+            )}
           </Droppable>
         ))}
         <div className="mt-2 flex gap-1 px-1">
@@ -759,6 +873,15 @@ export function ListView() {
           </div>
         )}
       </div>
+      <ConfirmDialog
+        open={deletingList !== null}
+        title={deletingList ? `Delete list “${deletingList.name}”?` : 'Delete list?'}
+        message={`“${deletingList?.name ?? ''}” will be deleted. Its ${deletingItemCount} item${deletingItemCount === 1 ? '' : 's'} will move to the Inbox.`}
+        confirmLabel="Delete list"
+        danger
+        onConfirm={() => void confirmDeleteList()}
+        onCancel={() => setDeletingList(null)}
+      />
     </div>
   );
 }

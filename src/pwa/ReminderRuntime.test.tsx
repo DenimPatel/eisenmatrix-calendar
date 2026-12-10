@@ -280,7 +280,7 @@ describe('ReminderRuntime snooze writer', () => {
     return { pressedAt, reminders };
   }
 
-  it('supersedes the previous snooze instead of appending one row per press', async () => {
+  it('supersedes the previous snooze instead of appending one row per press, Done stays done (#86)', async () => {
     const sw = stubServiceWorker();
     await itemRepo.create(
       normalizeItem({
@@ -305,6 +305,26 @@ describe('ReminderRuntime snooze writer', () => {
       expect(absolutes[0].absolute).toBeGreaterThanOrEqual(pressedAt + minutes * 60_000);
       expect(absolutes[0].absolute).toBeLessThan(pressedAt + minutes * 60_000 + 5_000);
     }
+    const occKey = formatISODate(new Date());
+    const doneItem = normalizeItem({
+      ...createItem({ kind: 'task', title: 'Done', start: occKey }),
+      id: 'already-done',
+      occurrences: { [occKey]: { status: 'done', completedAt: 42 } },
+    });
+    await itemRepo.create(doneItem);
+    await act(async () => {
+      sw.dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: 'OPEN_ITEM', itemId: 'already-done', occKey, action: 'done' },
+        }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await settleUntilStored(async () => {
+      const stored = await itemRepo.get('already-done');
+      expect(stored!.occurrences[occKey]).toEqual({ status: 'done', completedAt: 42 });
+      expect(stored!.history).toEqual(doneItem.history);
+    });
   });
 
   it('lands a digest click with no item on Today', async () => {

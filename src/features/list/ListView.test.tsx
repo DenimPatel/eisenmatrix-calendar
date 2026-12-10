@@ -4,7 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ListView } from './ListView';
 import { db } from '@/db/schema';
-import { itemRepo } from '@/db/repository';
+import { itemRepo, listRepo } from '@/db/repository';
 import { createItem } from '@/domain/itemFactory';
 import { DEFAULT_FILTERS, useUiStore, type Filters } from '@/store/useUiStore';
 
@@ -981,6 +981,163 @@ describe('ListView shared filters (#180)', () => {
     await click(host, 'Clear all');
     expect(useUiStore.getState().filters.statuses).toEqual([]);
     await waitForRow(host, 'Note B');
+    await unmount(mounted);
+  });
+});
+
+describe('ListView list rename and delete (#139)', () => {
+  const seedList = async (id: string, name: string, order: number) =>
+    listRepo.create({
+      id,
+      name,
+      kind: 'project',
+      color: 'accent',
+      icon: 'list',
+      order,
+      archivedAt: null,
+      createdAt: 0,
+      updatedAt: 0,
+    });
+  const renameBtn = (h: HTMLElement, n: string) =>
+    h.querySelector<HTMLButtonElement>(`button[aria-label="Rename list ${n}"]`);
+  const deleteBtn = (h: HTMLElement, n: string) =>
+    h.querySelector<HTMLButtonElement>(`button[aria-label="Delete list ${n}"]`);
+  const renameInput = (h: HTMLElement) =>
+    h.querySelector<HTMLInputElement>('input[aria-label="List name"]');
+  const sidebarBtn = (h: HTMLElement, label: string) =>
+    [...h.querySelectorAll('button')].find((b) =>
+      b.getAttribute('aria-label')?.startsWith(`${label}:`),
+    );
+  async function setVal(input: HTMLInputElement, text: string): Promise<void> {
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setValue.call(input, text);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+  const key = (input: HTMLInputElement, k: string) =>
+    act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })));
+  async function openRename(h: HTMLElement, name: string): Promise<HTMLInputElement> {
+    await act(async () => renameBtn(h, name)!.click());
+    return renameInput(h)!;
+  }
+
+  it('renames on Enter (trimmed), persists, and updates sidebar + picker labels', async () => {
+    await seedList('list-1', 'Work', 0);
+    await itemRepo.create(createItem({ kind: 'task', title: 'Pick me' }));
+    const mounted = await mountList();
+    await waitForRow(mounted.host, 'Pick me');
+    const input = await openRename(mounted.host, 'Work');
+    expect(input.value).toBe('Work');
+    await setVal(input, '  Personal projects  ');
+    await key(input, 'Enter');
+    await waitForText(mounted.host, 'Personal projects');
+    expect((await listRepo.all()).find((l) => l.id === 'list-1')?.name).toBe('Personal projects');
+    expect(sidebarBtn(mounted.host, 'Personal projects')).toBeDefined();
+    expect(sidebarBtn(mounted.host, 'Work')).toBeUndefined();
+    expect(renameInput(mounted.host)).toBeNull();
+    await act(async () => {
+      mounted.host.querySelector<HTMLInputElement>('input[aria-label="Select Pick me"]')!.click();
+    });
+    await waitForText(mounted.host, '1 selected');
+    const options = Array.from(
+      mounted.host.querySelectorAll('select[aria-label="Move selected to list"] option'),
+    ).map((o) => o.textContent?.trim());
+    expect(options).toContain('Personal projects');
+    expect(options).not.toContain('Work');
+    await unmount(mounted);
+  });
+
+  it('rejects blank and >120-char names (editor stays open), and Esc cancels without persisting', async () => {
+    await seedList('list-1', 'Work', 0);
+    const mounted = await mountList();
+    await waitForText(mounted.host, 'Work');
+    let input = await openRename(mounted.host, 'Work');
+    await setVal(input, '   ');
+    await key(input, 'Enter');
+    expect(renameInput(mounted.host)?.value).toBe('   ');
+    expect(mounted.host.querySelector('[role="alert"]')?.textContent).toContain('non-empty');
+    await setVal(input, 'x'.repeat(121));
+    await key(input, 'Enter');
+    expect(renameInput(mounted.host)?.value).toBe('x'.repeat(121));
+    expect(mounted.host.querySelector('[role="alert"]')?.textContent).toContain('120');
+    expect((await listRepo.all()).find((l) => l.id === 'list-1')?.name).toBe('Work');
+    await key(input, 'Escape');
+    expect(renameInput(mounted.host)).toBeNull();
+    expect(sidebarBtn(mounted.host, 'Work')).toBeDefined();
+    input = await openRename(mounted.host, 'Work');
+    await setVal(input, 'Discarded name');
+    await key(input, 'Escape');
+    expect(renameInput(mounted.host)).toBeNull();
+    expect((await listRepo.all()).find((l) => l.id === 'list-1')?.name).toBe('Work');
+    await unmount(mounted);
+  });
+
+  it('confirming delete removes the list, moves items to Inbox, and updates counts', async () => {
+    await seedList('list-1', 'Work', 0);
+    await seedList('list-2', 'Home', 1);
+    await itemRepo.create(createItem({ kind: 'task', title: 'Work task', listId: 'list-1' }));
+    await itemRepo.create(createItem({ kind: 'task', title: 'Home task', listId: 'list-2' }));
+    const mounted = await mountList();
+    await waitForRow(mounted.host, 'Work task');
+    expect(sidebarBtn(mounted.host, 'Work')?.getAttribute('aria-label')).toBe(
+      'Work: 1 open of 1 total',
+    );
+    await act(async () => deleteBtn(mounted.host, 'Work')!.click());
+    const dialog = mounted.host.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toMatch(/Work[\s\S]*1 item[\s\S]*Inbox/);
+    const confirm = [...dialog.querySelectorAll('button')].find(
+      (b) => b.textContent?.trim() === 'Delete list',
+    )!;
+    await act(async () => confirm.click());
+    await waitFor(() => !mounted.host.textContent?.includes('Work:'), 'list did not disappear');
+    expect((await listRepo.all()).map((l) => l.id)).toEqual(['list-2']);
+    const stored = await itemRepo.all();
+    expect(stored).toHaveLength(2);
+    expect(stored.find((i) => i.title === 'Work task')?.listId).toBeNull();
+    expect(stored.find((i) => i.title === 'Home task')?.listId).toBe('list-2');
+    expect(sidebarBtn(mounted.host, 'Inbox')?.getAttribute('aria-label')).toBe(
+      'Inbox: 1 open of 1 total',
+    );
+    expect(useUiStore.getState().filters.listId).toBeNull();
+    await unmount(mounted);
+  });
+
+  it('cancelling delete is a no-op; remaining orders stay and new lists get a unique order', async () => {
+    await seedList('list-1', 'Alpha', 0);
+    await seedList('list-2', 'Beta', 1);
+    await itemRepo.create(createItem({ kind: 'task', title: 'Beta task', listId: 'list-2' }));
+    const mounted = await mountList();
+    await waitForRow(mounted.host, 'Beta task');
+    await act(async () => deleteBtn(mounted.host, 'Beta')!.click());
+    const dialog = mounted.host.querySelector('[role="dialog"]')!;
+    const cancel = [...dialog.querySelectorAll('button')].find(
+      (b) => b.textContent?.trim() === 'Cancel',
+    )!;
+    await act(async () => cancel.click());
+    expect(mounted.host.querySelector('[role="dialog"]')).toBeNull();
+    expect((await listRepo.all()).map((l) => l.name)).toEqual(['Alpha', 'Beta']);
+    expect((await itemRepo.all()).find((i) => i.title === 'Beta task')?.listId).toBe('list-2');
+    await act(async () => deleteBtn(mounted.host, 'Beta')!.click());
+    const dialog2 = mounted.host.querySelector('[role="dialog"]')!;
+    const confirm = [...dialog2.querySelectorAll('button')].find(
+      (b) => b.textContent?.trim() === 'Delete list',
+    )!;
+    await act(async () => confirm.click());
+    await waitFor(
+      () => !(mounted.host.textContent ?? '').includes('Beta:'),
+      'deleted list did not disappear',
+    );
+    expect((await listRepo.all()).map((l) => [l.name, l.order])).toEqual([['Alpha', 0]]);
+    const newListInput = mounted.host.querySelector<HTMLInputElement>(
+      'input[aria-label="New list name"]',
+    )!;
+    await setVal(newListInput, 'Delta');
+    await key(newListInput, 'Enter');
+    await waitForText(mounted.host, 'Delta');
+    const after = await listRepo.all();
+    expect(after.map((l) => l.name).sort()).toEqual(['Alpha', 'Delta']);
+    expect(new Set(after.map((l) => l.order)).size).toBe(after.length);
     await unmount(mounted);
   });
 });

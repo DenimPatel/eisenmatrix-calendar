@@ -78,6 +78,21 @@ export const WEEKDAY_FULL = [
   'Saturday',
 ] as const;
 
+export const MONTH_FULL = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+] as const;
+
 /** Weekday labels rotated to the configured week start (0 = Sunday, 1 = Monday). */
 export function weekdayLabels(weekStartsOn: 0 | 1): string[] {
   return [...WEEKDAY_LABELS.slice(weekStartsOn), ...WEEKDAY_LABELS.slice(0, weekStartsOn)];

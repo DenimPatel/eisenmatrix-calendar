@@ -16,6 +16,7 @@ import {
   splitSeries,
 } from './recurrence';
 import { createItem } from './itemFactory';
+import { completeOccurrencePatch } from './completeOccurrence';
 import type { ShoppingLineDraft } from './quickadd';
 import { pruneExpiredAbsolute } from './reminders';
 import { habitStreak } from './stats';
@@ -708,6 +709,25 @@ export async function toggleDone(item: Item, occKey?: string | null): Promise<vo
     : item.status === 'done';
   const nextStatus: ItemStatus = isDone ? 'todo' : 'done';
   await setStatus(item, nextStatus, occKey);
+}
+
+export async function markDone(item: Item, occKey?: string | null) {
+  if (!occKey) {
+    if (item.status === 'done' || item.status === 'cancelled') return false;
+    await setStatus(item, 'done', null);
+    return true;
+  }
+  const key = occKey;
+  const result = await patchItemAtomic(
+    item.id,
+    (stored) => {
+      const patch = completeOccurrencePatch(stored, key);
+      if (!patch) return null;
+      return stored.kind === 'bill' ? { ...patch, data: undefined } : patch;
+    },
+    { silent: true, undoToast: `Completed “${item.title || 'Untitled'}”` },
+  );
+  return result !== undefined;
 }
 
 /**
