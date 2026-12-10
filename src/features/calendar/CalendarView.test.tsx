@@ -602,3 +602,132 @@ describe('CalendarView day empty-state action (#197)', () => {
     await unmount(mounted);
   });
 });
+
+describe('CalendarView day agenda panel (#154)', () => {
+  beforeEach(async () => {
+    await itemRepo.replaceAll([]);
+    useUiStore.getState().closeEditor();
+  });
+
+  function dayButton(host: HTMLElement, key: string): HTMLButtonElement {
+    const button = host.querySelector<HTMLButtonElement>(`[aria-label="Select ${key}"]`);
+    expect(button, `Select ${key}`).not.toBeNull();
+    return button!;
+  }
+  function panelFor(host: HTMLElement, key: string): HTMLElement {
+    const panel = host.querySelector<HTMLElement>(`[aria-label="Agenda for ${key}"]`);
+    expect(panel, `Agenda for ${key}`).not.toBeNull();
+    return panel!;
+  }
+  async function click(el: HTMLElement): Promise<void> {
+    await act(async () => {
+      el.click();
+    });
+  }
+  function panelButton(panel: HTMLElement, predicate: (el: HTMLButtonElement) => boolean) {
+    return Array.from(panel.querySelectorAll('button')).find(predicate);
+  }
+
+  it('selecting a month day marks it and lists all 5 items uncapped in the panel', async () => {
+    const titles = await seedTasksOnToday(5);
+    const mounted = await mountCalendar(1);
+    await waitForOccurrences(mounted.host, titles);
+    const key = todayKey();
+    expect(mounted.host.querySelector('[aria-label^="Agenda for"]')).toBeNull();
+
+    await click(dayButton(mounted.host, key));
+
+    const button = dayButton(mounted.host, key);
+    expect(button.getAttribute('aria-current')).toBe('date');
+    expect(button.className).toContain('ring-accent');
+    expect(button.className).toContain('h-11');
+    expect(button.className).toContain('w-11');
+    const panel = panelFor(mounted.host, key);
+    expect(panelButton(panel, (el) => el.textContent?.includes('Overflow item 5'))).toBeDefined();
+    expect(
+      Array.from(panel.querySelectorAll('button')).filter((el) =>
+        titles.some((t) => el.textContent?.includes(t)),
+      ),
+    ).toHaveLength(5);
+    await unmount(mounted);
+  });
+
+  it('panel item opens editor with Day-mode occurrence key; panel Add is prefilled', async () => {
+    const now = new Date();
+    const first = formatISODate(new Date(now.getFullYear(), now.getMonth(), 1));
+    const fifteenth = formatISODate(new Date(now.getFullYear(), now.getMonth(), 15));
+    const item = createItem({ kind: 'task', title: 'Series task', start: first, allDay: true });
+    item.recurrence = {
+      freq: 'daily',
+      interval: 1,
+      weekStartsOn: 1,
+      exceptions: [],
+      overrides: {},
+    };
+    await itemRepo.replaceAll([item]);
+    const mounted = await mountCalendar(1);
+    await waitForOccurrences(mounted.host, ['Series task']);
+
+    await click(dayButton(mounted.host, fifteenth));
+    const panel = panelFor(mounted.host, fifteenth);
+    expect(panel.textContent).toContain('Series task');
+    await click(panelButton(panel, (el) => el.textContent?.includes('Series task') ?? false)!);
+    let editor = useUiStore.getState().editor;
+    expect(editor.open).toBe(true);
+    expect(editor.item?.id).toBe(item.id);
+    expect(editor.occurrenceKey).toBe(fifteenth);
+
+    await click(panelButton(panel, (el) => el.textContent?.trim() === 'Add')!);
+    editor = useUiStore.getState().editor;
+    expect(editor.item?.kind).toBe('task');
+    expect(editor.item?.start).toBe(fifteenth);
+    await unmount(mounted);
+  });
+
+  it('selects a leading out-of-month day and prefills Add with it', async () => {
+    const mounted = await mountCalendar(1);
+    const leading = formatISODate(startOfWeek(new Date(2027, 0, 1), 1));
+    expect(leading < '2027-01-01').toBe(true);
+    const input = mounted.host.querySelector<HTMLInputElement>('input[type="date"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setter.call(input, '2027-01-15');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await waitUntil(
+      () => mounted.host.querySelector(`[aria-label="Select ${leading}"]`) !== null,
+      'leading day rendered',
+    );
+
+    await click(dayButton(mounted.host, leading));
+
+    expect(dayButton(mounted.host, leading).getAttribute('aria-current')).toBe('date');
+    const panel = panelFor(mounted.host, leading);
+    expect(panel.textContent).toContain('Nothing scheduled');
+    await click(panelButton(panel, (el) => el.textContent?.trim() === 'Add')!);
+    expect(useUiStore.getState().editor.item?.start).toBe(leading);
+    await unmount(mounted);
+  });
+
+  it('selects a day in Week mode too', async () => {
+    await seedTasksOnToday(1);
+    const mounted = await mountCalendar(1);
+    await waitForOccurrences(mounted.host, ['Overflow item 1']);
+    await switchMode(mounted.host, 'week');
+    await click(dayButton(mounted.host, todayKey()));
+    expect(dayButton(mounted.host, todayKey()).getAttribute('aria-current')).toBe('date');
+    expect(panelFor(mounted.host, todayKey()).textContent).toContain('Overflow item 1');
+    await unmount(mounted);
+  });
+
+  it('leaves Day mode unchanged: no day-select buttons or below-grid panel', async () => {
+    await seedTasksOnToday(1);
+    const mounted = await mountCalendar(1);
+    await switchMode(mounted.host, 'day');
+    await waitForOccurrences(mounted.host, ['Overflow item 1']);
+    expect(mounted.host.querySelector('[aria-label^="Select "]')).toBeNull();
+    expect(mounted.host.querySelector('[aria-label^="Agenda for"]')).toBeNull();
+    expect(mounted.host.textContent).toContain('Agenda');
+    await unmount(mounted);
+  });
+});

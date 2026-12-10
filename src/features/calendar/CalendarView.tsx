@@ -77,6 +77,7 @@ export function CalendarView() {
     void settingsRepo.merge<AppSettings>('app', patch, DEFAULT_SETTINGS).catch(() => undefined);
   };
   const [expandedDay, setExpandedDay] = useState<string | null>(null);
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [jumpValue, setJumpValue] = useState(() => formatISODate(new Date()));
 
   useEffect(() => {
@@ -162,6 +163,16 @@ export function CalendarView() {
   const addOn = (date: Date) => {
     openEditor(createItem({ kind: 'task', start: formatISODate(date) }));
   };
+
+  // View-local selection (never persisted): the anchor above stays period-based (#150).
+  const selectedDate = selectedDay ? parseLocalDate(selectedDay) : null;
+  const selectedInView =
+    selectedDay &&
+    selectedDate &&
+    selectedDay >= formatISODate(interval.from) &&
+    selectedDay <= formatISODate(interval.to)
+      ? selectedDay
+      : null;
 
   return (
     <div className="space-y-3">
@@ -270,14 +281,25 @@ export function CalendarView() {
                   activeClassName="bg-accent-soft ring-1 ring-inset ring-accent"
                 >
                   <div className="mb-1 flex items-center justify-between">
-                    <span
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDay(key)}
+                      aria-label={`Select ${key}`}
+                      aria-current={selectedDay === key ? 'date' : undefined}
                       className={cn(
-                        'flex h-6 w-6 items-center justify-center rounded-full text-xs font-medium',
-                        isToday(day) ? 'bg-accent text-accent-fg' : 'text-muted',
+                        '-my-2.5 -ml-2.5 flex h-11 w-11 items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-accent',
+                        selectedDay === key && 'ring-2 ring-accent',
                       )}
                     >
-                      {day.getDate()}
-                    </span>
+                      <span
+                        className={cn(
+                          'flex h-6 w-6 items-center justify-center rounded-full text-xs font-medium',
+                          isToday(day) ? 'bg-accent text-accent-fg' : 'text-muted',
+                        )}
+                      >
+                        {day.getDate()}
+                      </span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => addOn(day)}
@@ -326,6 +348,23 @@ export function CalendarView() {
               );
             })}
           </div>
+          {selectedInView && selectedDate && (
+            <div className="border-t border-border p-4" aria-label={`Agenda for ${selectedInView}`}>
+              <div className="mb-3 flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-fg">
+                  {formatDisplayDate(selectedDate, 'EEEE, MMM d, yyyy')}
+                </h3>
+                <Button variant="outline" size="sm" onClick={() => addOn(selectedDate)}>
+                  <Plus size={14} /> Add
+                </Button>
+              </div>
+              <AgendaList
+                occurrences={byDay.get(selectedInView) ?? []}
+                onEdit={openEditor}
+                onAdd={() => addOn(selectedDate)}
+              />
+            </div>
+          )}
         </div>
       )}
     </div>
