@@ -55,13 +55,14 @@ export function ListView() {
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [newListName, setNewListName] = useState('');
   const [showArchived, setShowArchived] = useState(false);
+  const [hideCompleted, setHideCompleted] = useState(false);
   const [inlineOpen, setInlineOpen] = useState(false);
   const [inlineDraft, setInlineDraft] = useState('');
   const inlineInputRef = useRef<HTMLInputElement>(null);
 
   const activeListId = filters.listId;
 
-  const filtered = useMemo(() => {
+  const filteredAll = useMemo(() => {
     const search = filters.search.toLowerCase();
     let result = items.filter((item) => {
       if (showArchived ? !item.archivedAt : !!item.archivedAt) return false;
@@ -87,6 +88,12 @@ export function ListView() {
     });
     return result;
   }, [items, filters, activeListId, sortKey, sortAsc, showArchived]);
+
+  // Hide-completed is main-view only: archived rows stay visible even when it is on.
+  const filtered =
+    hideCompleted && !showArchived
+      ? filteredAll.filter((i) => i.status === 'todo' || i.status === 'doing')
+      : filteredAll;
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) setSortAsc((v) => !v);
@@ -114,6 +121,7 @@ export function ListView() {
     setSelection(new Set());
   }, [activeListId, filters.search, filters.kinds, filters.statuses, filters.tags, showArchived]);
 
+  // Bulk counts/ops use visible rows only, so a selected done item hidden by hide-completed is not counted.
   const selectedItems = filtered.filter((i) => selection.has(i.id));
 
   const bulkComplete = async () => {
@@ -191,6 +199,12 @@ export function ListView() {
     inlineInputRef.current?.focus();
   };
 
+  const liveItems = items.filter((i) => !i.archivedAt);
+  const progressFor = (subset: Item[]) => ({
+    open: subset.filter((i) => i.status === 'todo' || i.status === 'doing').length,
+    total: subset.length,
+  });
+
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-[15rem_1fr]">
       <h1 className="text-2xl font-bold text-fg col-span-full">Lists</h1>
@@ -202,7 +216,7 @@ export function ListView() {
           active={activeListId === null}
           onClick={() => setFilters({ listId: null })}
           label="All items"
-          count={items.filter((i) => !i.archivedAt).length}
+          progress={progressFor(liveItems)}
         />
         <Droppable
           id="list-inbox"
@@ -214,7 +228,7 @@ export function ListView() {
             active={activeListId === 'inbox'}
             onClick={() => setFilters({ listId: 'inbox' })}
             label="Inbox"
-            count={items.filter((i) => !i.archivedAt && !i.listId).length}
+            progress={progressFor(liveItems.filter((i) => !i.listId))}
           />
         </Droppable>
         {lists.map((list) => (
@@ -229,7 +243,7 @@ export function ListView() {
               active={activeListId === list.id}
               onClick={() => setFilters({ listId: list.id })}
               label={list.name}
-              count={items.filter((i) => i.listId === list.id && !i.archivedAt).length}
+              progress={progressFor(liveItems.filter((i) => i.listId === list.id))}
             />
           </Droppable>
         ))}
@@ -302,6 +316,13 @@ export function ListView() {
               }}
             />
             Archived
+          </label>
+          <label className="flex items-center gap-1.5 text-xs text-muted">
+            <Checkbox
+              checked={hideCompleted}
+              onChange={(e) => setHideCompleted(e.target.checked)}
+            />
+            Hide completed
           </label>
           <Button variant="primary" size="sm" onClick={createFirstItem}>
             <Plus size={14} /> Add
@@ -499,7 +520,19 @@ export function ListView() {
               })}
             </div>
             {filtered.length === 0 &&
-              (hasActiveFilter ? (
+              (!showArchived && hideCompleted && filteredAll.length > 0 ? (
+                <EmptyState
+                  className="m-4"
+                  icon={<CheckCircle2 size={20} />}
+                  title="All completed items hidden"
+                  description="Everything matching is done or cancelled."
+                  action={
+                    <Button variant="outline" size="sm" onClick={() => setHideCompleted(false)}>
+                      Show completed
+                    </Button>
+                  }
+                />
+              ) : hasActiveFilter ? (
                 <EmptyState
                   className="m-4"
                   icon={<Search size={20} />}
@@ -580,24 +613,27 @@ function ListButton({
   active,
   onClick,
   label,
-  count,
+  progress,
 }: {
   active: boolean;
   onClick: () => void;
   label: string;
-  count: number;
+  progress: { open: number; total: number };
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      aria-label={`${label}: ${progress.open} open of ${progress.total} total`}
       className={cn(
         'flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-sm',
         active ? 'bg-accent-soft text-accent' : 'text-fg hover:bg-elevated',
       )}
     >
       <span className="truncate">{label}</span>
-      <span className="text-xs text-muted">{count}</span>
+      <span className="text-xs text-muted">
+        {progress.open}/{progress.total}
+      </span>
     </button>
   );
 }

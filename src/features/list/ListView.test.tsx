@@ -702,3 +702,127 @@ describe('ListView complete toggle (#174)', () => {
     await unmount(mounted);
   });
 });
+
+describe('ListView progress counts and hide completed (#171)', () => {
+  type Status = 'todo' | 'doing' | 'done' | 'cancelled';
+  async function seed(
+    title: string,
+    status: Status,
+    listId: string | null = null,
+    archived = false,
+  ) {
+    const item = createItem({ kind: 'task', title, status, listId });
+    await itemRepo.create(archived ? { ...item, archivedAt: Date.now() } : item);
+  }
+  function labelBox(host: HTMLElement, label: string): HTMLInputElement {
+    const box = Array.from(host.querySelectorAll('label'))
+      .find((el) => el.textContent?.trim() === label)
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(box).not.toBeNull();
+    return box!;
+  }
+  async function toggleLabel(host: HTMLElement, label: string): Promise<void> {
+    await act(async () => {
+      labelBox(host, label).click();
+    });
+  }
+  const sidebarButton = (host: HTMLElement, label: string) =>
+    Array.from(host.querySelectorAll('button')).find((b) =>
+      b.getAttribute('aria-label')?.startsWith(`${label}:`),
+    );
+  const rowsText = (host: HTMLElement) =>
+    bodyRows(host)
+      .map((r) => r.textContent ?? '')
+      .join(' ');
+
+  it('shows open/total per list with an aria-label spelling out both numbers', async () => {
+    await db.lists.add({
+      id: 'list-1',
+      name: 'Work',
+      kind: 'project',
+      color: 'accent',
+      icon: 'list',
+      order: 0,
+      archivedAt: null,
+      createdAt: 0,
+      updatedAt: 0,
+    });
+    await seed('Open work', 'todo', 'list-1');
+    await seed('Doing work', 'doing', 'list-1');
+    await seed('Done work', 'done', 'list-1');
+    await seed('Cancelled work', 'cancelled', 'list-1');
+    await seed('Archived open', 'todo', 'list-1', true);
+    await seed('Inbox open', 'todo');
+    const mounted = await mountList();
+    await waitForRow(mounted.host, 'Open work');
+    expect(sidebarButton(mounted.host, 'Work')?.getAttribute('aria-label')).toBe(
+      'Work: 2 open of 4 total',
+    );
+    expect(sidebarButton(mounted.host, 'Work')?.textContent).toContain('2/4');
+    expect(sidebarButton(mounted.host, 'All items')?.getAttribute('aria-label')).toBe(
+      'All items: 3 open of 5 total',
+    );
+    expect(sidebarButton(mounted.host, 'Inbox')?.getAttribute('aria-label')).toBe(
+      'Inbox: 1 open of 1 total',
+    );
+    await unmount(mounted);
+  });
+
+  it('hides done+cancelled in main view only and bulk bar counts visible rows only', async () => {
+    await seed('Open task', 'todo');
+    await seed('Doing task', 'doing');
+    await seed('Done task', 'done');
+    await seed('Cancelled task', 'cancelled');
+    const mounted = await mountList();
+    await waitForRow(mounted.host, 'Done task');
+    await act(async () => {
+      mounted.host.querySelector<HTMLInputElement>('input[aria-label="Select Done task"]')!.click();
+    });
+    await waitForText(mounted.host, '1 selected');
+    await toggleLabel(mounted.host, 'Hide completed');
+    await waitFor(
+      () =>
+        !rowsText(mounted.host).includes('Done task') &&
+        !rowsText(mounted.host).includes('Cancelled task'),
+      'completed rows did not hide',
+    );
+    expect(rowsText(mounted.host)).toContain('Open task');
+    expect(rowsText(mounted.host)).toContain('Doing task');
+    expect(mounted.host.textContent).not.toContain('1 selected');
+    expect(buttonByText(mounted.host, 'Complete')).toBeUndefined();
+    await toggleLabel(mounted.host, 'Hide completed');
+    await waitForRow(mounted.host, 'Done task');
+    await unmount(mounted);
+  });
+
+  it('leaves archived items unaffected by hide completed', async () => {
+    await seed('Archived done', 'done', null, true);
+    await seed('Archived cancelled', 'cancelled', null, true);
+    await seed('Archived open', 'todo', null, true);
+    const mounted = await mountList();
+    await toggleLabel(mounted.host, 'Hide completed');
+    await toggleLabel(mounted.host, 'Archived');
+    await waitForRow(mounted.host, 'Archived done');
+    await waitForRow(mounted.host, 'Archived cancelled');
+    expect(rowsText(mounted.host)).toContain('Archived open');
+    expect(labelBox(mounted.host, 'Hide completed').checked).toBe(true);
+    await unmount(mounted);
+  });
+
+  it('shows a distinct empty state with one-tap unhide when hiding empties the list', async () => {
+    await seed('Only done', 'done');
+    await seed('Only cancelled', 'cancelled');
+    const mounted = await mountList();
+    await waitForRow(mounted.host, 'Only done');
+    await toggleLabel(mounted.host, 'Hide completed');
+    await waitForText(mounted.host, 'All completed items hidden');
+    expect(mounted.host.textContent).not.toContain('No items yet');
+    expect(mounted.host.textContent).not.toContain('No items match');
+    await act(async () => {
+      buttonByText(mounted.host, 'Show completed')!.click();
+    });
+    await waitForRow(mounted.host, 'Only done');
+    expect(labelBox(mounted.host, 'Hide completed').checked).toBe(false);
+    await unmount(mounted);
+  });
+});
