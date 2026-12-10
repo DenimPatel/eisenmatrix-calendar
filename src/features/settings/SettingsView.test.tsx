@@ -116,6 +116,19 @@ async function drain(turns = 12): Promise<void> {
     });
   }
 }
+async function confirmPreview(host: HTMLElement): Promise<void> {
+  for (let i = 0; i < 40; i++) {
+    const btn = Array.from(host.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Confirm import',
+    );
+    if (btn) {
+      await act(async () => btn.click());
+      return;
+    }
+    if (messages().some((m) => m.startsWith('Import failed'))) return;
+    await drain(1);
+  }
+}
 
 async function clickImportCSV(host: HTMLElement): Promise<void> {
   const button = Array.from(host.querySelectorAll('button')).find(
@@ -127,6 +140,7 @@ async function clickImportCSV(host: HTMLElement): Promise<void> {
     button!.click();
   });
   await vi.waitFor(() => expect(picked.pickCalls).toBe(before + 1));
+  await confirmPreview(host);
 }
 
 async function clickImportJSON(host: HTMLElement): Promise<void> {
@@ -139,6 +153,7 @@ async function clickImportJSON(host: HTMLElement): Promise<void> {
     button!.click();
   });
   await vi.waitFor(() => expect(picked.pickCalls).toBe(before + 1));
+  await confirmPreview(host);
 }
 
 function messages(): string[] {
@@ -1342,5 +1357,57 @@ describe('SettingsView reminders centre', () => {
     await click(mounted.host, 'Send test reminder');
     await vi.waitFor(() => expect(mounted.host.textContent).toContain('in-app toast only'));
     await unmount(mounted);
+  });
+});
+describe('SettingsView import preview', () => {
+  const btn = (h: HTMLElement, t: string) =>
+    Array.from(h.querySelectorAll('button')).find((b) => b.textContent?.trim() === t)!;
+  const seed = (id: string, title: string) =>
+    itemRepo.create({ ...createItem({ kind: 'task', title }), id });
+  async function openPreview(h: HTMLElement) {
+    await act(async () => btn(h, 'Import CSV').click());
+    await vi.waitFor(() => expect(h.textContent).toContain('Preview import'));
+  }
+  async function setStrategy(h: HTMLElement, v: string) {
+    const s = h.querySelector<HTMLSelectElement>('[role="dialog"] select')!;
+    const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
+    act(() => {
+      set.call(s, v);
+      s.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  }
+  it('cancel writes nothing and flags possible duplicates', async () => {
+    await seed('s1', 'Imported task');
+    const backupsBefore = (await backupRepo.all()).length;
+    const m = await mountSettings();
+    await drain();
+    await openPreview(m.host);
+    expect(m.host.textContent).toContain('Possible duplicates: 1');
+    expect(m.host.textContent).toContain('By kind: task 1');
+    expect(m.host.textContent).toContain('Invalid: 0');
+    await act(async () => btn(m.host, 'Cancel').click());
+    await drain();
+    expect((await itemRepo.all()).map((i) => i.id)).toEqual(['s1']);
+    expect(await backupRepo.all()).toHaveLength(backupsBefore);
+    await unmount(m);
+  });
+  it('strategy switch recomputes without re-picking; confirm snapshots first', async () => {
+    await seed('csv-1', 'Existing');
+    const m = await mountSettings();
+    await drain();
+    await openPreview(m.host);
+    expect(m.host.textContent).toContain('Will import 0 · skip 1 · overwrite 0 · duplicate 0');
+    await setStrategy(m.host, 'overwrite');
+    expect(m.host.textContent).toContain('Will import 1 · skip 0 · overwrite 1 · duplicate 0');
+    expect(picked.pickCalls).toBe(1);
+    await act(async () => btn(m.host, 'Confirm import').click());
+    await vi.waitFor(() => expect(messages()).toContain('CSV imported'));
+    await drain();
+    expect((await itemRepo.all()).map((i) => i.title)).toEqual(['Imported task']);
+    const rows = await backupRepo.all();
+    const snap = rows.find((r) => r.reason === 'pre-import')!;
+    const payload = JSON.parse(snap.payload) as { items: { title: string }[] };
+    expect(payload.items.map((i) => i.title)).toEqual(['Existing']);
+    await unmount(m);
   });
 });

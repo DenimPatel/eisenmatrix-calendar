@@ -170,6 +170,31 @@ export function mergeImportedItems(
   return { toPut, skipped, overwritten, duplicated };
 }
 
+/** Preview an import by running the exact merge the commit path will run. */
+export function planImport(
+  existing: Item[],
+  incoming: Item[],
+  strategy: ImportStrategy,
+  invalid = 0,
+) {
+  const merge = mergeImportedItems(existing, incoming, strategy);
+  const byKind: Record<string, number> = {};
+  for (const item of incoming) byKind[item.kind] = (byKind[item.kind] ?? 0) + 1;
+  const dupKey = (i: Item) =>
+    `${i.title.trim().toLowerCase()}|${(i.start ?? i.dueAt ?? '').slice(0, 10)}`;
+  const existingIds = new Set(existing.map((i) => i.id));
+  const keys = new Set(existing.map(dupKey));
+  const possibleDuplicates = incoming.filter((i) => !existingIds.has(i.id) && keys.has(dupKey(i)));
+  return {
+    merge,
+    byKind,
+    possibleDuplicates,
+    firstTitles: incoming.slice(0, 10).map((i) => i.title),
+    total: incoming.length,
+    invalid,
+  };
+}
+
 export interface MergeListsResult {
   toPut: List[];
   skipped: number;
