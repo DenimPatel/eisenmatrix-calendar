@@ -87,4 +87,31 @@ describe('notifyQuotaExceeded', () => {
     expect(notifyQuotaExceeded(new Error('boom'))).toBe(false);
     expect(useUiStore.getState().toasts).toEqual([]);
   });
+
+  it('attaches a caller-supplied action (Settings export, #49) to the quota toast', () => {
+    const onAction = vi.fn();
+    expect(
+      notifyQuotaExceeded(domError('QuotaExceededError', 'full'), {
+        label: 'Export JSON',
+        onAction,
+      }),
+    ).toBe(true);
+    const [toast] = useUiStore.getState().toasts;
+    expect(toast).toMatchObject({
+      message: QUOTA_MESSAGE,
+      tone: 'error',
+      actionLabel: 'Export JSON',
+    });
+    expect(toast.onAction).toBe(onAction);
+    void toast.onAction?.();
+    expect(onAction).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the long actionable duration when an action is attached', () => {
+    notifyQuotaExceeded(domError('QuotaExceededError', 'full'), {
+      label: 'Export JSON',
+      onAction: () => {},
+    });
+    expect(useUiStore.getState().toasts[0].duration).toBe(10_000);
+  });
 });

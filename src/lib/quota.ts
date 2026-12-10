@@ -44,15 +44,24 @@ export function resetQuotaNotifications(): void {
 }
 
 /**
- * Raise the storage-full toast once per session (Part B's Settings paths reuse
- * this). Returns true when the error was a quota failure, so callers can skip
- * their generic message; the caller still rethrows so no success is claimed.
+ * Raise the storage-full toast once per session. `action` (Settings export,
+ * #49/#3) rides along when the caller supplies one; itemActions paths have no
+ * export handler in scope, so they use the plain message. Returns true when
+ * the error was a quota failure, so callers can skip their generic message;
+ * the caller still rethrows so no success is claimed.
  */
-export function notifyQuotaExceeded(error: unknown): boolean {
+export function notifyQuotaExceeded(
+  error: unknown,
+  action?: { label: string; onAction: () => void | Promise<void> },
+): boolean {
   if (!isQuotaExceeded(error)) return false;
   traceFailure('Storage quota exceeded', error);
   if (reportedQuota) return true;
   reportedQuota = true;
-  useUiStore.getState().pushToast({ message: QUOTA_MESSAGE, tone: 'error' });
+  useUiStore.getState().pushToast({
+    message: QUOTA_MESSAGE,
+    tone: 'error',
+    ...(action ? { actionLabel: action.label, onAction: action.onAction } : {}),
+  });
   return true;
 }
