@@ -18,6 +18,7 @@ import { useUiStore } from '@/store/useUiStore';
 import { DEFAULT_SETTINGS, type AppSettings } from '@/types';
 import { LEGACY_MIGRATION_KEY, LEGACY_MIGRATION_VERSION } from '@/db/migrations/legacyTasks';
 import { MAX_IMPORT_BYTES, MAX_IMPORT_ITEMS, buildBackup } from '@/lib/backup';
+import { formatDisplayDate, formatISODateTime } from '@/lib/date';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -1030,7 +1031,7 @@ describe('SettingsView storage warning', () => {
 
   async function dismissButton(host: HTMLElement): Promise<HTMLButtonElement | undefined> {
     return Array.from(host.querySelectorAll('button')).find(
-      (el) => el.textContent?.trim() === 'Dismiss',
+      (el) => el.getAttribute('aria-label') === 'Dismiss storage warning',
     );
   }
 
@@ -1217,5 +1218,129 @@ describe('SettingsView last backup nudge', () => {
     await drain();
     expect(byLabel(again.host, 'Dismiss backup reminder')).not.toBeNull();
     await unmount(again);
+  });
+});
+
+describe('SettingsView reminders centre', () => {
+  const DAY = 86_400_000;
+  const at = (ms: number) => formatISODateTime(new Date(ms));
+  async function seed(title: string, ms: number, status?: 'todo' | 'done') {
+    const item = createItem({
+      kind: 'task',
+      title,
+      start: at(ms),
+      allDay: false,
+      status,
+      reminders: [{ id: `r-${title}`, offsetMinutes: 0 }],
+    });
+    await itemRepo.create(item);
+    return item;
+  }
+  function button(host: HTMLElement, text: string): HTMLButtonElement {
+    const found = Array.from(host.querySelectorAll('button')).find(
+      (el) => el.textContent?.trim() === text,
+    );
+    expect(found).toBeDefined();
+    return found!;
+  }
+  async function click(host: HTMLElement, text: string): Promise<void> {
+    await act(async () => button(host, text).click());
+    await drain();
+  }
+  function stubNotification(permission: string): void {
+    vi.stubGlobal(
+      'Notification',
+      class {
+        static permission = permission;
+        static requestPermission = vi.fn(async () => permission);
+      },
+    );
+  }
+  beforeEach(async () => {
+    await Promise.all([db.reminderFailures.clear(), db.settings.clear(), db.reminderLog.clear()]);
+    stubNotification('granted');
+  });
+
+  it('shows empty states when nothing is upcoming or missed', async () => {
+    const mounted = await mountSettings();
+    await drain();
+    expect(mounted.host.textContent).toContain('No upcoming reminders');
+    expect(mounted.host.textContent).toContain('No missed reminders');
+    await unmount(mounted);
+  });
+
+  it('groups upcoming reminders by day, excludes done, and Done removes the row', async () => {
+    const soonMs = Date.now() + 2 * 3_600_000;
+    const laterMs = Date.now() + 3 * DAY;
+    await seed('Soon task', soonMs);
+    await seed('Later task', laterMs);
+    await seed('Done task', Date.now() + 4 * 3_600_000, 'done');
+    const mounted = await mountSettings();
+    await drain();
+    expect(mounted.host.textContent).toContain('Soon task');
+    expect(mounted.host.textContent).toContain('Later task');
+    expect(mounted.host.textContent).toContain(formatDisplayDate(new Date(laterMs)));
+    expect(mounted.host.textContent).not.toContain('Done task');
+    expect(button(mounted.host, 'Open')).toBeDefined();
+    expect(button(mounted.host, 'Snooze')).toBeDefined();
+    await click(mounted.host, 'Done');
+    await vi.waitFor(() => expect(mounted.host.textContent).not.toContain('Soon task'));
+    await unmount(mounted);
+  });
+
+  it('joins missed failures to items and Dismiss clears the failure row', async () => {
+    const item = await seed('Missed task', Date.now() - 2 * 3_600_000);
+    await reminderFailureRepo.record({
+      itemId: item.id,
+      dedupeKey: `${at(Date.now()).slice(0, 10)}::r-Missed task`,
+      occKey: at(Date.now()).slice(0, 10),
+      title: 'Missed task',
+    });
+    const mounted = await mountSettings();
+    await drain();
+    expect(mounted.host.textContent).toContain('Missed task');
+    expect(button(mounted.host, 'Dismiss')).toBeDefined();
+    await click(mounted.host, 'Dismiss');
+    await vi.waitFor(async () => expect(await reminderFailureRepo.all()).toHaveLength(0));
+    await vi.waitFor(() => expect(mounted.host.textContent).not.toContain('Missed task'));
+    await unmount(mounted);
+  });
+
+  it('Snooze on a missed reminder adds an absolute reminder and clears the failure', async () => {
+    const item = await seed('Snooze missed', Date.now() - 3_600_000);
+    await reminderFailureRepo.record({
+      itemId: item.id,
+      dedupeKey: 'k1',
+      occKey: at(Date.now()).slice(0, 10),
+      title: 'Snooze missed',
+    });
+    const mounted = await mountSettings();
+    await drain();
+    await click(mounted.host, 'Snooze');
+    await vi.waitFor(async () =>
+      expect(
+        (await itemRepo.get(item.id))?.reminders.some((r) => typeof r.absolute === 'number'),
+      ).toBe(true),
+    );
+    await vi.waitFor(async () => expect(await reminderFailureRepo.all()).toHaveLength(0));
+    await unmount(mounted);
+  });
+
+  it('reports blocked when sending a test reminder and permission is denied', async () => {
+    stubNotification('denied');
+    await settingsRepo.set('app', { ...DEFAULT_SETTINGS, notificationsEnabled: true });
+    const mounted = await mountSettings();
+    await drain();
+    await click(mounted.host, 'Send test reminder');
+    await vi.waitFor(() => expect(mounted.host.textContent).toContain('blocked'));
+    await unmount(mounted);
+  });
+
+  it('reports toast-only when device notifications are off', async () => {
+    const mounted = await mountSettings();
+    await drain();
+    await click(mounted.host, 'Send test reminder');
+    await vi.waitFor(() => expect(mounted.host.textContent).toContain('in-app toast only'));
+    await unmount(mounted);
   });
 });

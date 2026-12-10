@@ -46,6 +46,7 @@ import {
   type StoragePersistenceState,
 } from '@/lib/storage';
 import { cn } from '@/lib/cn';
+import { RemindersCentre } from './RemindersCentre';
 import { calendarDaysBetween } from '@/lib/date';
 import { DEFAULT_VIEW_ITEMS, resolveDefaultView } from '@/features/shell/nav';
 
@@ -464,6 +465,8 @@ export function SettingsView() {
           </div>
         </div>
       </section>
+
+      <RemindersCentre />
 
       <section className="card space-y-3 p-4">
         <h2 className="text-sm font-semibold text-fg">Data</h2>
