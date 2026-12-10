@@ -247,3 +247,161 @@ describe('MatrixView move-to-quadrant select (#173)', () => {
     await unmount(mounted);
   });
 });
+
+describe('MatrixView collapse and cap (#176)', () => {
+  function sectionOf(host: HTMLElement, title: string): HTMLElement {
+    const heading = [...host.querySelectorAll('h2')].find((h) => h.textContent === title);
+    expect(heading, `quadrant heading "${title}"`).toBeDefined();
+    return heading!.closest('.card') as HTMLElement;
+  }
+
+  function collapseButton(host: HTMLElement, title: string): HTMLButtonElement {
+    const section = sectionOf(host, title);
+    const btn = section.querySelector<HTMLButtonElement>('button[aria-expanded]');
+    expect(btn, `collapse toggle for "${title}"`).not.toBeNull();
+    return btn!;
+  }
+
+  function Q1Cards(host: HTMLElement): number {
+    return moveToQuadrantSelects(host).filter((s) =>
+      s.closest('.card')?.textContent?.match(/Q1 task \d+/),
+    ).length;
+  }
+
+  function showMoreButton(section: HTMLElement): HTMLButtonElement | null {
+    return (
+      ([...section.querySelectorAll('button')].find((b) =>
+        /^\+?\d* ?(more|Show less)$/.test(b.textContent?.trim() ?? ''),
+      ) as HTMLButtonElement | undefined) ?? null
+    );
+  }
+
+  async function seedCapItems() {
+    const q1 = Array.from({ length: 7 }, (_, i) => ({
+      ...createItem({
+        kind: 'task',
+        title: `Q1 task ${i + 1}`,
+        urgency: 'high',
+        importance: 'high',
+      }),
+      createdAt: 1000 - i,
+      updatedAt: 1000 - i,
+    }));
+    const q4 = createItem({
+      kind: 'task',
+      title: 'Q4 task',
+      urgency: 'low',
+      importance: 'low',
+    });
+    await itemRepo.replaceAll([...q1, q4]);
+    await settingsRepo.set('app', { ...DEFAULT_SETTINGS, matrixHideDone: true });
+  }
+
+  it('caps expanded quadrant at 5, +N more expands all, Show less re-caps, aria-expanded tracks both', async () => {
+    await seedCapItems();
+    const mounted = await mountMatrix();
+    const { host } = mounted;
+    await waitUntil(
+      () => showMoreButton(sectionOf(host, 'Do First'))?.textContent?.trim() === '+2 more',
+      'cap seed did not render',
+    );
+    const section = sectionOf(host, 'Do First');
+    expect(Q1Cards(host)).toBe(5);
+    const moreButton = showMoreButton(section);
+    expect(moreButton?.textContent?.trim()).toBe('+2 more');
+    expect(moreButton?.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => {
+      moreButton!.click();
+    });
+    expect(Q1Cards(host)).toBe(7);
+    expect(showMoreButton(section)?.getAttribute('aria-expanded')).toBe('true');
+    expect(showMoreButton(section)?.textContent?.trim()).toBe('Show less');
+    await act(async () => {
+      showMoreButton(section)!.click();
+    });
+    expect(Q1Cards(host)).toBe(5);
+    expect(showMoreButton(section)?.getAttribute('aria-expanded')).toBe('false');
+    await unmount(mounted);
+  });
+
+  it('collapses one quadrant independently: header/count stay, cards/Add hidden, others unaffected', async () => {
+    await seedCapItems();
+    const mounted = await mountMatrix();
+    const { host } = mounted;
+    await waitUntil(
+      () => (host.textContent ?? '').includes('Q4 task'),
+      'collapse seed did not render',
+    );
+    const toggle = collapseButton(host, 'Do First');
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    await act(async () => {
+      toggle.click();
+    });
+    const collapsed = sectionOf(host, 'Do First');
+    expect(collapsed.textContent).toContain('Do First');
+    expect(quadrantCountBadge(host, 'Do First')).toBe('7');
+    expect(collapsed.textContent).not.toContain('Q1 task 1');
+    expect(Q1Cards(host)).toBe(0);
+    expect(collapseButton(host, 'Do First').getAttribute('aria-expanded')).toBe('false');
+    const expandedOther = sectionOf(host, 'Eliminate');
+    expect(expandedOther.textContent).toContain('Q4 task');
+    expect(collapseButton(host, 'Eliminate').getAttribute('aria-expanded')).toBe('true');
+    await act(async () => {
+      collapseButton(host, 'Do First').click();
+    });
+    expect(Q1Cards(host)).toBe(5);
+    await unmount(mounted);
+  });
+
+  it('hideDone shrinks counts when done items exist and they stay hidden while expanded', async () => {
+    await itemRepo.replaceAll([
+      ...Array.from({ length: 6 }, (_, i) => ({
+        ...createItem({
+          kind: 'task',
+          title: `Open q2 ${i + 1}`,
+          urgency: 'low',
+          importance: 'high',
+        }),
+        updatedAt: 2000 + i,
+      })),
+      createItem({
+        kind: 'task',
+        title: 'Done q2',
+        status: 'done',
+        urgency: 'low',
+        importance: 'high',
+      }),
+    ]);
+    await settingsRepo.set('app', { ...DEFAULT_SETTINGS, matrixHideDone: true });
+    const mounted = await mountMatrix();
+    const { host } = mounted;
+    await waitUntil(
+      () => quadrantCountBadge(host, 'Schedule') === '6',
+      'hideDone did not shrink Schedule count to open items',
+    );
+    const section = sectionOf(host, 'Schedule');
+    expect(section.textContent).not.toContain('Done q2');
+    expect(showMoreButton(section)?.textContent?.trim()).toBe('+1 more');
+    await unmount(mounted);
+  });
+
+  it('move-select still works on a visible card while another quadrant is capped', async () => {
+    await seedCapItems();
+    const mounted = await mountMatrix();
+    const { host } = mounted;
+    await waitUntil(() => moveToQuadrantSelects(host).length >= 6, 'move selects did not render');
+    const card = moveToQuadrantSelects(host).find((s) =>
+      s.closest('.card')?.textContent?.match(/Q1 task \d+/),
+    );
+    expect(card).toBeDefined();
+    const title = card!.closest('.card')!.textContent!.match(/Q1 task \d+/)![0];
+    await editSelect(card!, 'q2');
+    expect(setPriority).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(setPriority).mock.calls[0][0].title).toBe(title);
+    await waitUntil(
+      () => quadrantCardCount(host, title, 'Schedule'),
+      'card did not move while capped',
+    );
+    await unmount(mounted);
+  });
+});
