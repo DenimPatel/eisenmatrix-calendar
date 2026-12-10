@@ -3,6 +3,9 @@ import { act, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { axe } from 'vitest-axe';
+import * as axeMatchers from 'vitest-axe/matchers';
+
+expect.extend(axeMatchers);
 import { Dialog, ConfirmDialog } from './Dialog';
 import { Sheet } from './Sheet';
 import { useUiStore } from '@/store/useUiStore';

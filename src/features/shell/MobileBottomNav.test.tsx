@@ -4,6 +4,9 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { axe } from 'vitest-axe';
+import * as axeMatchers from 'vitest-axe/matchers';
+
+expect.extend(axeMatchers);
 import { MobileBottomNav } from './MobileBottomNav';
 import { NAV_ITEMS } from './nav';
 import { ToastHost } from '@/components/ui/ToastHost';

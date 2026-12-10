@@ -3,6 +3,9 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { axe } from 'vitest-axe';
+import * as axeMatchers from 'vitest-axe/matchers';
+
+expect.extend(axeMatchers);
 import { TodayView } from './TodayView';
 import { WeeklyReview, type WeeklyReviewProps } from './WeeklyReview';
 import type { WeeklyReviewStats } from '@/domain/stats';
