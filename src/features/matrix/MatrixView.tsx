@@ -4,12 +4,19 @@ import { useItems, useSetting } from '@/hooks/useData';
 import { settingsRepo } from '@/db/repository';
 import { DEFAULT_SETTINGS, type AppSettings } from '@/types/settings';
 import { useUiStore } from '@/store/useUiStore';
-import { QUADRANT_IDS, QUADRANTS, itemsInQuadrant, priorityScore } from '@/domain/eisenhower';
+import {
+  QUADRANT_IDS,
+  QUADRANTS,
+  itemsInQuadrant,
+  priorityScore,
+  quadrantOf,
+} from '@/domain/eisenhower';
 import { Droppable } from '@/features/shell/Droppable';
 import { ItemCard } from '@/features/item/ItemCard';
 import { Button } from '@/components/ui/Button';
 import { Checkbox } from '@/components/ui/Form';
 import { createItem } from '@/domain/itemFactory';
+import { setPriority } from '@/domain/itemActions';
 import { cn } from '@/lib/cn';
 import type { QuadrantId } from '@/domain/eisenhower';
 
@@ -40,12 +47,19 @@ export function MatrixView() {
     openEditor(createItem({ kind: 'task', urgency: meta.urgency, importance: meta.importance }));
   };
 
+  const quadrantOptions = QUADRANT_IDS.map((qid) => ({
+    value: qid,
+    label: QUADRANTS[qid].title,
+  }));
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-2xl font-bold text-fg">Eisenhower Matrix</h1>
-          <p className="text-sm text-muted">Drag items between quadrants to reprioritise.</p>
+          <p className="text-sm text-muted">
+            Drag items between quadrants, or use “Move to quadrant” on a card, to reprioritise.
+          </p>
         </div>
         <label className="flex items-center gap-2 text-sm text-muted">
           <Checkbox
@@ -91,6 +105,16 @@ export function MatrixView() {
                     key={item.id}
                     item={item}
                     status={item.status}
+                    quadrantSelect={{
+                      currentQuadrantId: quadrantOf(item),
+                      idPrefix: item.id,
+                      options: quadrantOptions,
+                      onChange: (quadrantId) => {
+                        const meta = QUADRANTS[quadrantId as QuadrantId];
+                        if (!meta) return;
+                        void setPriority(item, meta.urgency, meta.importance);
+                      },
+                    }}
                     onEdit={(it) => openEditor(it)}
                   />
                 ))}

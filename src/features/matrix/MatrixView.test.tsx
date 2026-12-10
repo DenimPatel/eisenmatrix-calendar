@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { DndContext } from '@dnd-kit/core';
@@ -8,6 +8,13 @@ import { itemRepo, settingsRepo } from '@/db/repository';
 import { db } from '@/db/schema';
 import { createItem } from '@/domain/itemFactory';
 import { DEFAULT_SETTINGS, type AppSettings } from '@/types/settings';
+import { useUiStore } from '@/store/useUiStore';
+import { setPriority } from '@/domain/itemActions';
+
+vi.mock('@/domain/itemActions', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/domain/itemActions')>();
+  return { ...actual, setPriority: vi.fn(actual.setPriority) };
+});
 
 interface Mounted {
   host: HTMLElement;
@@ -51,7 +58,44 @@ function hideDoneCheckbox(host: HTMLElement): HTMLInputElement {
   return box!;
 }
 
+async function editSelect(el: Element, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
+  await act(async () => {
+    setter.call(el, value);
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
+function moveToQuadrantSelects(host: HTMLElement): HTMLSelectElement[] {
+  const labelById = new Map(
+    [...host.querySelectorAll('label')].map((l) => [l.htmlFor, l.textContent ?? '']),
+  );
+  return [...host.querySelectorAll<HTMLSelectElement>('select')].filter(
+    (s) => labelById.get(s.id) === 'Move to quadrant',
+  );
+}
+
+function quadrantCardCount(host: HTMLElement, title: string, quadrantTitle: string): boolean {
+  const heading = [...host.querySelectorAll('h2')].find((h) => h.textContent === quadrantTitle);
+  expect(heading, `quadrant heading "${quadrantTitle}"`).toBeDefined();
+  const section = heading!.closest('.card') as HTMLElement;
+  return (section.textContent ?? '').includes(title);
+}
+
+function quadrantCountBadge(host: HTMLElement, quadrantTitle: string): string {
+  const heading = [...host.querySelectorAll('h2')].find((h) => h.textContent === quadrantTitle);
+  expect(heading, `quadrant heading "${quadrantTitle}"`).toBeDefined();
+  const section = heading!.closest('.card') as HTMLElement;
+  const badge = section.querySelector('span.rounded-full');
+  expect(badge, `count badge for "${quadrantTitle}"`).not.toBeNull();
+  return badge!.textContent ?? '';
+}
+
 beforeEach(async () => {
+  vi.mocked(setPriority).mockClear();
+  useUiStore.setState({
+    editor: { open: false, item: null, occurrenceKey: null, splitMode: 'all' },
+  });
   await itemRepo.replaceAll([
     createItem({ kind: 'task', title: 'Open matrix task' }),
     createItem({ kind: 'task', title: 'Done matrix task', status: 'done' }),
@@ -94,5 +138,112 @@ describe('MatrixView hideDone persistence', () => {
     );
     expect(hideDoneCheckbox(remounted.host).checked).toBe(false);
     await unmount(remounted);
+  });
+});
+
+describe('MatrixView move-to-quadrant select (#173)', () => {
+  async function seedQuadrantItems() {
+    await itemRepo.replaceAll([
+      createItem({
+        kind: 'task',
+        title: 'Urgent important task',
+        urgency: 'high',
+        importance: 'high',
+      }),
+      createItem({
+        kind: 'task',
+        title: 'Quiet low task',
+        urgency: 'low',
+        importance: 'low',
+      }),
+    ]);
+    await settingsRepo.set('app', { ...DEFAULT_SETTINGS });
+  }
+
+  it('renders a native Move to quadrant select listing all 4 quadrants with current selected', async () => {
+    await seedQuadrantItems();
+    const mounted = await mountMatrix();
+    await waitUntil(
+      () => moveToQuadrantSelects(mounted.host).length === 2,
+      'move-to-quadrant selects did not render',
+    );
+
+    const selects = moveToQuadrantSelects(mounted.host);
+    const urgent = selects.find((s) =>
+      s.closest('.card')?.textContent?.includes('Urgent important task'),
+    );
+    expect(urgent, 'select for urgent task').toBeDefined();
+    expect(urgent!.tagName).toBe('SELECT');
+    expect([...urgent!.options].map((o) => o.value)).toEqual(['q1', 'q2', 'q3', 'q4']);
+    expect([...urgent!.options].map((o) => o.textContent)).toEqual([
+      'Do First',
+      'Schedule',
+      'Delegate',
+      'Eliminate',
+    ]);
+    expect(urgent!.value).toBe('q1');
+
+    const label = mounted.host.querySelector(`label[for="${urgent!.id}"]`);
+    expect(label?.textContent).toBe('Move to quadrant');
+    expect(urgent!.id).toBeTruthy();
+
+    const quiet = selects.find((s) => s !== urgent);
+    expect(quiet!.value).toBe('q4');
+    await unmount(mounted);
+  });
+
+  it('changing a card select calls setPriority, moves the card, and updates quadrant counts without opening the editor', async () => {
+    await seedQuadrantItems();
+    const mounted = await mountMatrix();
+    await waitUntil(
+      () => moveToQuadrantSelects(mounted.host).length === 2,
+      'move-to-quadrant selects did not seed',
+    );
+    expect(quadrantCardCount(mounted.host, 'Urgent important task', 'Do First')).toBe(true);
+    expect(quadrantCountBadge(mounted.host, 'Do First')).toBe('1');
+    expect(quadrantCountBadge(mounted.host, 'Schedule')).toBe('0');
+
+    const select = moveToQuadrantSelects(mounted.host).find((s) =>
+      s.closest('.card')?.textContent?.includes('Urgent important task'),
+    );
+    expect(select).toBeDefined();
+    await editSelect(select!, 'q2');
+
+    expect(setPriority).toHaveBeenCalledTimes(1);
+    const [itemArg, urgencyArg, importanceArg] = vi.mocked(setPriority).mock.calls[0];
+    expect(itemArg.title).toBe('Urgent important task');
+    expect(urgencyArg).toBe('low');
+    expect(importanceArg).toBe('high');
+
+    await waitUntil(
+      () =>
+        quadrantCardCount(mounted.host, 'Urgent important task', 'Schedule') &&
+        !quadrantCardCount(mounted.host, 'Urgent important task', 'Do First'),
+      'card did not move to Schedule quadrant',
+    );
+    expect(quadrantCountBadge(mounted.host, 'Do First')).toBe('0');
+    expect(quadrantCountBadge(mounted.host, 'Schedule')).toBe('1');
+    expect(useUiStore.getState().editor.open).toBe(false);
+    await unmount(mounted);
+  });
+
+  it('select interaction does not start dragging (select sits outside the card drag handle)', async () => {
+    await seedQuadrantItems();
+    const mounted = await mountMatrix();
+    await waitUntil(
+      () => moveToQuadrantSelects(mounted.host).length === 2,
+      'move-to-quadrant selects did not seed for drag probe',
+    );
+
+    const select = moveToQuadrantSelects(mounted.host)[0];
+    // dnd-kit draggable listeners (onPointerDown/onKeyDown) are spread only on the
+    // title button in ItemCard; the select must not be inside that element.
+    const titleButton = select.closest('button');
+    expect(titleButton).toBeNull();
+    expect(select.tagName).toBe('SELECT');
+    // The select wrapper sits in the card footer, a sibling of the title button row.
+    const card = select.closest('.card') as HTMLElement;
+    expect(card.contains(select)).toBe(true);
+    await unmount(mounted);
   });
 });
