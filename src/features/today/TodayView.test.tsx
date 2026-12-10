@@ -640,3 +640,24 @@ describe('TodayView due-today habit grouping', () => {
     }
   });
 });
+
+describe('TodayView empty-state action (#197)', () => {
+  it('opens a today-prefilled task editor from the agenda empty state', async () => {
+    const mounted = await mount(<TodayView />);
+    await waitForText(mounted.host, 'Nothing scheduled today');
+    const agenda = sectionByTitle(mounted.host, "Today's agenda")!;
+    expect(agenda.textContent).toContain('tap New task');
+    expect(agenda.textContent).not.toContain('with C');
+    expect(mounted.host.textContent).toContain('Nothing tomorrow');
+    const button = Array.from(agenda.querySelectorAll('button')).find(
+      (el) => el.textContent?.trim() === 'New task',
+    )!;
+    expect(button.className).toContain('bg-accent');
+    await act(async () => button.click());
+    const editor = useUiStore.getState().editor;
+    expect(editor.open).toBe(true);
+    expect(editor.item?.kind).toBe('task');
+    expect(editor.item?.start).toBe(todayKey());
+    await mounted.unmount();
+  });
+});

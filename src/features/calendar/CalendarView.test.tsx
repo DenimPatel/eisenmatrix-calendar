@@ -19,6 +19,7 @@ import {
 import { expandOccurrences } from '@/domain/recurrence';
 import type { AppSettings, Item } from '@/types';
 import { DEFAULT_SETTINGS } from '@/types/settings';
+import { useUiStore } from '@/store/useUiStore';
 
 vi.mock('@/domain/recurrence', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/domain/recurrence')>();
@@ -564,6 +565,40 @@ describe('CalendarView jump to date', () => {
     await setJumpValue(input, '2027-13-45');
     expect(mounted.host.querySelector('h2')?.textContent).toBe(title);
     expect(firstDayKey(mounted.host)).toBe(firstDay);
+    await unmount(mounted);
+  });
+});
+
+describe('CalendarView day empty-state action (#197)', () => {
+  beforeEach(async () => {
+    await itemRepo.replaceAll([]);
+    useUiStore.getState().closeEditor();
+  });
+
+  it('opens a task editor prefilled with the jumped-to anchor date', async () => {
+    const mounted = await mountCalendar(1);
+    await switchMode(mounted.host, 'day');
+    const input = mounted.host.querySelector<HTMLInputElement>('input[type="date"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setter.call(input, '2027-01-15');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await waitUntil(
+      () => mounted.host.textContent?.includes('Nothing scheduled') ?? false,
+      'day empty state',
+    );
+    expect(mounted.host.textContent).not.toContain('Drag items here');
+    expect(mounted.host.textContent).toContain('Tap New task');
+    const button = [...mounted.host.querySelectorAll('button')].find(
+      (el) => el.textContent?.trim() === 'New task',
+    )!;
+    expect(button.className).toContain('bg-accent');
+    await act(async () => button.click());
+    const editor = useUiStore.getState().editor;
+    expect(editor.open).toBe(true);
+    expect(editor.item?.kind).toBe('task');
+    expect(editor.item?.start).toBe('2027-01-15');
     await unmount(mounted);
   });
 });

@@ -186,7 +186,16 @@ export function BillsView() {
         <EmptyState
           icon={<Receipt size={20} />}
           title="No bills yet"
-          description="Add a recurring bill and mark each occurrence paid as it comes due."
+          description="Tap New bill to add a recurring bill and mark each occurrence paid as it comes due."
+          action={
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => openEditor(createItem({ kind: 'bill', start: formatISODate(now) }))}
+            >
+              <Plus size={14} /> New bill
+            </Button>
+          }
         />
       ) : (
         <div className="space-y-4">

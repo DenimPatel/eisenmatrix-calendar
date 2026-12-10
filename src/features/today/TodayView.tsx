@@ -340,7 +340,16 @@ export function TodayView() {
                 <EmptyState
                   icon={<CheckCircle2 size={20} />}
                   title="Nothing scheduled today"
-                  description="Enjoy the clear runway, or add something with C."
+                  description="Enjoy the clear runway, or tap New task to add something today."
+                  action={
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() => openEditor(createItem({ kind: 'task', start: todayKey() }))}
+                    >
+                      <Plus size={14} /> New task
+                    </Button>
+                  }
                 />
               )}
             </div>

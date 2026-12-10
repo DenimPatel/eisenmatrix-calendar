@@ -355,3 +355,23 @@ describe('BillsView recorded payment amounts (#155)', () => {
     await unmount(mounted);
   });
 });
+
+describe('BillsView empty-state action (#197)', () => {
+  it('opens a today-prefilled bill editor from the empty state', async () => {
+    useUiStore.getState().closeEditor();
+    const mounted = await mountBills();
+    await waitFor(() => mounted.host.textContent?.includes('No bills yet') ?? false, 'empty');
+    expect(mounted.host.textContent).toContain('Tap New bill');
+    const buttons = [...mounted.host.querySelectorAll('button')].filter(
+      (b) => b.textContent?.trim() === 'New bill',
+    );
+    expect(buttons).toHaveLength(2);
+    expect(buttons[1].className).toContain('bg-accent');
+    await act(async () => buttons[1].click());
+    const editor = useUiStore.getState().editor;
+    expect(editor.open).toBe(true);
+    expect(editor.item?.kind).toBe('bill');
+    expect(editor.item?.start).toBe(todayKey());
+    await unmount(mounted);
+  });
+});

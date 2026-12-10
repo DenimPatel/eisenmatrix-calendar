@@ -236,6 +236,7 @@ export function CalendarView() {
           <AgendaList
             occurrences={byDay.get(formatISODate(currentDate)) ?? []}
             onEdit={openEditor}
+            onAdd={() => addOn(currentDate)}
           />
         </div>
       ) : (
@@ -334,16 +335,23 @@ export function CalendarView() {
 function AgendaList({
   occurrences,
   onEdit,
+  onAdd,
 }: {
   occurrences: Occurrence[];
   onEdit: (item: Occurrence['item'], occKey?: string | null) => void;
+  onAdd: () => void;
 }) {
   if (!occurrences.length) {
     return (
       <EmptyState
         icon={<CalendarDays size={20} />}
         title="Nothing scheduled"
-        description="Drag items here from other views, or add one."
+        description="Tap New task to add something for this day."
+        action={
+          <Button variant="primary" size="sm" onClick={onAdd}>
+            <Plus size={14} /> New task
+          </Button>
+        }
       />
     );
   }
