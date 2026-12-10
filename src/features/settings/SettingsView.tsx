@@ -46,6 +46,7 @@ import {
   type StoragePersistenceState,
 } from '@/lib/storage';
 import { cn } from '@/lib/cn';
+import { calendarDaysBetween } from '@/lib/date';
 import { DEFAULT_VIEW_ITEMS, resolveDefaultView } from '@/features/shell/nav';
 
 function describeError(error: unknown): string {
@@ -127,6 +128,10 @@ export function SettingsView() {
     await settingsRepo.merge<AppSettings>('app', patch, DEFAULT_SETTINGS);
   };
 
+  // Record here, not in downloadFile (lib/backup.ts stays pure, no Dexie):
+  // the three export handlers are the single feature-layer choke point.
+  const recordExport = () => void persist({ lastExportAt: Date.now() });
+
   const exportJSON = () => {
     const payload = buildBackup(items, lists);
     downloadFile(
@@ -134,11 +139,13 @@ export function SettingsView() {
       backupToJSON(payload),
       'application/json',
     );
+    recordExport();
     pushToast({ message: 'JSON backup downloaded', tone: 'success' });
   };
 
   const exportCSV = () => {
     downloadFile(timestampedName('eisenmatrix-items', 'csv'), itemsToCSV(items), 'text/csv');
+    recordExport();
   };
 
   const exportICS = () => {
@@ -147,6 +154,7 @@ export function SettingsView() {
       itemsToICS(items),
       'text/calendar',
     );
+    recordExport();
   };
 
   const refreshSnapshots = async () => {
@@ -338,6 +346,32 @@ export function SettingsView() {
     }
   };
 
+  // `??` covers rows stored before these fields existed.
+  const lastExportAt = settings.lastExportAt ?? null;
+  const newestSnapshotAt = snapshots.reduce<number | null>(
+    (max, row) => (max === null || row.createdAt > max ? row.createdAt : max),
+    null,
+  );
+  const effectiveLastBackupAt =
+    lastExportAt === null
+      ? newestSnapshotAt
+      : newestSnapshotAt === null
+        ? lastExportAt
+        : Math.max(lastExportAt, newestSnapshotAt);
+  const lastBackupLabel =
+    effectiveLastBackupAt != null
+      ? `Last backup ${new Date(effectiveLastBackupAt).toLocaleString()}`
+      : 'No file backup yet';
+  const backupStale =
+    effectiveLastBackupAt == null ||
+    calendarDaysBetween(new Date(effectiveLastBackupAt), new Date()) > 30;
+  const dismissedAt = settings.backupNudgeDismissedAt ?? null;
+  // Dismissal covers this backup episode only; a later backup re-arms the nudge.
+  const backupNudgeDismissed =
+    dismissedAt != null && (effectiveLastBackupAt == null || dismissedAt >= effectiveLastBackupAt);
+  const showBackupNudge = backupStale && !backupNudgeDismissed;
+  const dismissBackupNudge = () => void persist({ backupNudgeDismissedAt: Date.now() });
+
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <h1 className="text-2xl font-bold text-fg">Settings</h1>
@@ -435,7 +469,7 @@ export function SettingsView() {
         <h2 className="text-sm font-semibold text-fg">Data</h2>
         <p className="text-xs text-muted">
           {items.length} items · {lists.length} lists · {backupCount} local snapshots · backup
-          format v{BACKUP_VERSION}
+          format v{BACKUP_VERSION} · {lastBackupLabel}
         </p>
 
         {!storagePersistence.persisted && !storagePersistence.dismissed ? (
@@ -455,6 +489,40 @@ export function SettingsView() {
             >
               Dismiss
             </Button>
+          </div>
+        ) : null}
+
+        {showBackupNudge ? (
+          <div
+            role="alert"
+            className={cn(
+              'flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-xs',
+              'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300',
+            )}
+          >
+            <span>
+              {effectiveLastBackupAt == null
+                ? 'No file backup yet — export one to keep your data safe.'
+                : 'Your last backup was over 30 days ago — export a new one to keep your data safe.'}
+            </span>
+            <span className="flex gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={exportJSON}
+                aria-label="Export backup now"
+              >
+                <Download size={14} /> Export JSON
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={dismissBackupNudge}
+                aria-label="Dismiss backup reminder"
+              >
+                Dismiss
+              </Button>
+            </span>
           </div>
         ) : null}
 
