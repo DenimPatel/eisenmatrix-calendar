@@ -199,3 +199,141 @@ export function overallCompletion(items: Item[], from: Date, to: Date): Completi
   const all = items.flatMap((item) => expandOccurrences(item, from, to));
   return completionStats(all);
 }
+
+export interface BillCurrencyStat {
+  currency: string;
+  due: number;
+  paid: number;
+  pct: number;
+}
+export interface WeeklyReviewStats {
+  thisWeek: CompletionStats;
+  lastWeek: CompletionStats;
+  delta: number;
+  streak: number;
+  bills: BillCurrencyStat[];
+  habitAdherence: { due: number; done: number; pct: number };
+}
+
+/** This vs last rolling 7 days (today inclusive); cancelled occurrences excluded everywhere. */
+export function weeklyReviewStats(items: Item[], todayKey: string): WeeklyReviewStats {
+  const today = parseLocalDate(todayKey) ?? startOfDay(new Date());
+  const thisFrom = addDays(today, -6);
+  const lastFrom = addDays(today, -13);
+  const lastTo = addDays(today, -7);
+  const all = items.flatMap((i) => expandOccurrences(i, lastFrom, today));
+  const inRange = (o: Occurrence, from: Date, to: Date) => {
+    if (o.status === 'cancelled') return false;
+    const day = o.start ? formatISODate(parseLocalDate(o.start) ?? o.date) : formatISODate(o.date);
+    return day >= formatISODate(from) && day <= formatISODate(to);
+  };
+  const stat = (from: Date, to: Date) => completionStats(all.filter((o) => inRange(o, from, to)));
+  const thisWeek = stat(thisFrom, today);
+  const lastWeek = stat(lastFrom, lastTo);
+  const bills = new Map<string, { due: number; paid: number }>();
+  const habitOcc = all.filter((o) => inRange(o, thisFrom, today) && o.item.kind === 'habit');
+  for (const o of all.filter(
+    (x): x is Occurrence & { item: Extract<Item, { kind: 'bill' }> } =>
+      inRange(x, thisFrom, today) && x.item.kind === 'bill',
+  )) {
+    const currency = (o.item.data?.currency || 'USD').trim().toUpperCase();
+    const entry = bills.get(currency) ?? { due: 0, paid: 0 };
+    entry.due++;
+    if (o.item.data?.payments?.[o.occKey]) entry.paid++;
+    bills.set(currency, entry);
+  }
+  const habit = completionStats(habitOcc);
+  return {
+    thisWeek,
+    lastWeek,
+    delta: thisWeek.rate - lastWeek.rate,
+    streak: activeDayStreak(items, today),
+    bills: [...bills]
+      .map(([currency, v]) => ({
+        currency,
+        ...v,
+        pct: v.due ? Math.round((v.paid / v.due) * 100) : 0,
+      }))
+      .sort((a, b) => a.currency.localeCompare(b.currency)),
+    habitAdherence: { due: habit.total, done: habit.done, pct: habit.rate },
+  };
+}
+
+export interface RecentChange {
+  item: Item;
+  entry: { field: string; newValue: string; timestamp: number };
+  label: string;
+}
+
+const HISTORY_LABELS: Record<string, string> = {
+  status: 'Status changed',
+  'completed at': 'Completed',
+  title: 'Title changed',
+  'due at': 'Due date changed',
+  start: 'Start changed',
+  end: 'End changed',
+  notes: 'Notes changed',
+  tags: 'Tags changed',
+  'list id': 'List changed',
+  urgency: 'Priority changed',
+  importance: 'Priority changed',
+};
+
+/** Humanize a history field (`Completed At`, `Status`, …) into a short verb phrase. */
+export function humanizeHistoryField(field: string, newValue: string): string {
+  const key = field.trim().toLowerCase();
+  if (key === 'status')
+    return newValue.trim().toLowerCase() === 'done' ? 'Completed' : 'Status changed';
+  if (key === 'completed at') return newValue && newValue !== 'null' ? 'Completed' : 'Reopened';
+  return HISTORY_LABELS[key] ?? (field.trim() ? `${field.trim()} changed` : 'Updated');
+}
+
+/** Newest `limit` history entries across items within the last `windowDays` (local days). */
+export function recentChanges(items: Item[], todayKey: string, limit = 8): RecentChange[] {
+  const today = parseLocalDate(todayKey) ?? startOfDay(new Date());
+  const fromMs = addDays(today, -6).getTime();
+  const toMs = addDays(today, 1).getTime();
+  return items
+    .flatMap((item) =>
+      (item.history ?? [])
+        .filter((e) => e.timestamp >= fromMs && e.timestamp < toMs)
+        .map((e) => ({ item, entry: e, label: humanizeHistoryField(e.field, e.newValue) })),
+    )
+    .sort((a, b) => b.entry.timestamp - a.entry.timestamp)
+    .slice(0, Math.max(0, limit));
+}
+
+export interface CarryOverGroup {
+  kind: string;
+  listId: string | null;
+  listName: string;
+  count: number;
+  item: Item;
+  occKey: string;
+}
+
+/** Overdue occurrences grouped by kind + list, newest group first by count desc. */
+export function carryOverGroups(
+  overdue: Occurrence[],
+  listNames: Map<string, string>,
+): CarryOverGroup[] {
+  const groups = new Map<string, CarryOverGroup & { firstSeen: number }>();
+  overdue.forEach((occ, index) => {
+    const key = `${occ.item.kind}|${occ.item.listId ?? ''}`;
+    const existing = groups.get(key);
+    if (existing) existing.count++;
+    else
+      groups.set(key, {
+        kind: occ.item.kind,
+        listId: occ.item.listId,
+        listName: occ.item.listId ? (listNames.get(occ.item.listId) ?? 'List') : 'No list',
+        count: 1,
+        item: occ.item,
+        occKey: occ.occKey,
+        firstSeen: index,
+      });
+  });
+  return [...groups.values()]
+    .sort((a, b) => b.count - a.count || a.firstSeen - b.firstSeen)
+    .map(({ firstSeen: _drop, ...group }) => group);
+}
