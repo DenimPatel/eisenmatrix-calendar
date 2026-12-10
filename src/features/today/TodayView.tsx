@@ -1,5 +1,12 @@
 import { useMemo, useState } from 'react';
-import { addDays, endOfDay, formatDisplayDate, startOfDay, todayKey } from '@/lib/date';
+import {
+  addDays,
+  endOfDay,
+  formatDisplayDate,
+  formatISODate,
+  startOfDay,
+  todayKey,
+} from '@/lib/date';
 import { useItems } from '@/hooks/useData';
 import { useOccurrences } from '@/hooks/useOccurrences';
 import { useUiStore } from '@/store/useUiStore';
@@ -15,7 +22,7 @@ import { selectNextUp } from '@/domain/nextUp';
 import { parseLocalDate } from '@/lib/date';
 import { streakUnit } from '@/lib/labels';
 import { cn } from '@/lib/cn';
-import { CheckCircle2, Plus, Sparkles, TriangleAlert } from 'lucide-react';
+import { CheckCircle2, ChevronDown, Plus, Sparkles, TriangleAlert } from 'lucide-react';
 import type { BillItem, HabitItem, Item, Occurrence } from '@/types';
 
 const OVERDUE_LIMIT = 6;
@@ -88,6 +95,8 @@ export function TodayView() {
   });
   const toggleSection = (key: CollapsibleSection) =>
     setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
+  const [showCompleted, setShowCompleted] = useState(false);
+  const [showNotTodayHabits, setShowNotTodayHabits] = useState(false);
 
   const now = new Date();
   const todayStart = startOfDay(now);
@@ -98,6 +107,11 @@ export function TodayView() {
     (occ) => occ.status !== 'done' && occ.status !== 'cancelled' && occ.item.kind !== 'habit',
   );
   const weekAhead = useOccurrences(items, todayStart, addDays(todayEnd, 7));
+  const tomorrowStart = addDays(todayStart, 1);
+  const tomorrowKey = formatISODate(tomorrowStart);
+  const tomorrow = useOccurrences(items, tomorrowStart, addDays(todayEnd, 1)).filter(
+    (occ) => occ.item.kind !== 'habit' && occ.status !== 'cancelled',
+  );
 
   const habits = useMemo(
     () => items.filter((i): i is HabitItem => i.kind === 'habit' && !i.archivedAt),
@@ -118,11 +132,76 @@ export function TodayView() {
   const unpaidBills = weekAhead.filter(isBillUnpaid);
 
   const agenda = todays.filter((occ) => occ.item.kind !== 'habit' && occ.status !== 'cancelled');
+  const openAgenda = agenda.filter((occ) => occ.status !== 'done');
+  const completedAgenda = agenda.filter((occ) => occ.status === 'done');
 
   const nextUp = selectNextUp(agenda);
 
   const completedToday = agenda.filter((o) => o.status === 'done').length;
   const todayProgress = agenda.length ? Math.round((completedToday / agenda.length) * 100) : 0;
+
+  const habitRows = habits.map((habit) => ({
+    habit,
+    streak: habitStreak(habit),
+    doneToday:
+      todays.filter((o) => o.item.id === habit.id && o.status === 'done').length >=
+      Math.max(1, habit.data.target.count),
+    scheduledToday: todays.some((o) => o.item.id === habit.id),
+  }));
+  const dueHabits = habitRows.filter((row) => row.scheduledToday);
+  const notTodayHabits = habitRows.filter((row) => !row.scheduledToday);
+  const doneDueToday = dueHabits.filter((row) => row.doneToday).length;
+
+  const renderHabit = ({
+    habit,
+    streak,
+    doneToday,
+    scheduledToday,
+  }: (typeof habitRows)[number]) => {
+    const habitName = habit.title || 'habit';
+    return (
+      <div key={habit.id} className="flex items-center gap-3">
+        <button
+          type="button"
+          disabled={!scheduledToday}
+          title={!scheduledToday ? 'Not scheduled today' : undefined}
+          onClick={() => void toggleHabitOccurrence(habit)}
+          className={cn(
+            'flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:ring-accent',
+            !doneToday && 'hover:bg-elevated',
+            !scheduledToday && 'cursor-not-allowed opacity-50',
+          )}
+          aria-label={
+            !scheduledToday
+              ? `Not scheduled today: ${habitName}`
+              : doneToday
+                ? `Undo ${habitName} for today`
+                : `Complete ${habitName} for today`
+          }
+          aria-pressed={doneToday}
+        >
+          <ProgressRing
+            value={doneToday ? 100 : 0}
+            size={40}
+            strokeWidth={4}
+            tone={doneToday ? 'success' : 'accent'}
+            decorative
+            label={<span className="text-[10px] font-bold">{doneToday ? '✓' : '0'}</span>}
+          />
+        </button>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-medium text-fg">{habit.title}</div>
+          <div className="text-xs text-muted">
+            {streak.current} {streakUnit(habit.recurrence?.freq)} streak · best {streak.best}
+            {!scheduledToday ? ' · Not scheduled today' : ''}
+          </div>
+        </div>
+        <Button variant="ghost" size="sm" onClick={() => openEditor(habit)}>
+          Edit
+        </Button>
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-4">
@@ -212,7 +291,7 @@ export function TodayView() {
             }
           >
             <div className="space-y-2">
-              {agenda.map((occ) => (
+              {openAgenda.map((occ) => (
                 <ItemCard
                   key={`${occ.item.id}-${occ.occKey}`}
                   item={occ.item}
@@ -223,6 +302,39 @@ export function TodayView() {
                   onEdit={openEditor}
                 />
               ))}
+              {completedAgenda.length > 0 && (
+                <section className="border-t border-border pt-2">
+                  <h2>
+                    <button
+                      type="button"
+                      aria-expanded={showCompleted}
+                      onClick={() => setShowCompleted((v) => !v)}
+                      className="flex items-center gap-1.5 rounded-md px-1 py-1 text-sm font-medium text-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    >
+                      <ChevronDown
+                        size={14}
+                        className={cn('transition-transform', showCompleted && 'rotate-180')}
+                      />
+                      Completed ({completedAgenda.length})
+                    </button>
+                  </h2>
+                  {showCompleted && (
+                    <div className="mt-2 space-y-2">
+                      {completedAgenda.map((occ) => (
+                        <ItemCard
+                          key={`${occ.item.id}-${occ.occKey}`}
+                          item={occ.item}
+                          occurrenceKey={occ.occKey}
+                          start={occ.start}
+                          status={occ.status}
+                          showKind
+                          onEdit={openEditor}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
               {agenda.length === 0 && (
                 <EmptyState
                   icon={<CheckCircle2 size={20} />}
@@ -232,6 +344,37 @@ export function TodayView() {
               )}
             </div>
           </Section>
+
+          <Section
+            title="Tomorrow"
+            count={tomorrow.length}
+            action={
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => openEditor(createItem({ kind: 'task', start: tomorrowKey }))}
+              >
+                <Plus size={12} /> Add
+              </Button>
+            }
+          >
+            <div className="space-y-2">
+              {tomorrow.map((occ) => (
+                <button
+                  key={`${occ.item.id}-${occ.occKey}`}
+                  type="button"
+                  onClick={() => openEditor(occ.item, occ.occKey)}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg border border-border px-3 py-2 text-left hover:bg-elevated"
+                >
+                  <span className="truncate text-sm text-fg">{occ.title}</span>
+                  {occ.start?.includes('T') && (
+                    <span className="shrink-0 text-xs text-muted">{occ.start.slice(11, 16)}</span>
+                  )}
+                </button>
+              ))}
+              {tomorrow.length === 0 && <p className="text-sm text-muted">Nothing tomorrow</p>}
+            </div>
+          </Section>
         </div>
 
         <div className="space-y-4">
@@ -239,66 +382,37 @@ export function TodayView() {
             title="Habits"
             count={habits.length}
             action={
-              <Button variant="ghost" size="sm" onClick={() => setQuickAddOpen(true)}>
-                <Plus size={12} /> Add
-              </Button>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-muted">
+                  {doneDueToday}/{dueHabits.length} done today
+                </span>
+                <Button variant="ghost" size="sm" onClick={() => setQuickAddOpen(true)}>
+                  <Plus size={12} /> Add
+                </Button>
+              </div>
             }
           >
             <div className="space-y-3">
-              {habits.map((habit) => {
-                const streak = habitStreak(habit);
-                const doneCount = todays.filter(
-                  (o) => o.item.id === habit.id && o.status === 'done',
-                ).length;
-                const doneToday = doneCount >= Math.max(1, habit.data.target.count);
-                const scheduledToday = todays.some((o) => o.item.id === habit.id);
-                const habitName = habit.title || 'habit';
-                return (
-                  <div key={habit.id} className="flex items-center gap-3">
-                    <button
-                      type="button"
-                      disabled={!scheduledToday}
-                      title={!scheduledToday ? 'Not scheduled today' : undefined}
-                      onClick={() => void toggleHabitOccurrence(habit)}
-                      className={cn(
-                        'flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:ring-accent',
-                        !doneToday && 'hover:bg-elevated',
-                        !scheduledToday && 'cursor-not-allowed opacity-50',
-                      )}
-                      aria-label={
-                        !scheduledToday
-                          ? `Not scheduled today: ${habitName}`
-                          : doneToday
-                            ? `Undo ${habitName} for today`
-                            : `Complete ${habitName} for today`
-                      }
-                      aria-pressed={doneToday}
-                    >
-                      <ProgressRing
-                        value={doneToday ? 100 : 0}
-                        size={40}
-                        strokeWidth={4}
-                        tone={doneToday ? 'success' : 'accent'}
-                        decorative
-                        label={
-                          <span className="text-[10px] font-bold">{doneToday ? '✓' : '0'}</span>
-                        }
-                      />
-                    </button>
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium text-fg">{habit.title}</div>
-                      <div className="text-xs text-muted">
-                        {streak.current} {streakUnit(habit.recurrence?.freq)} streak · best{' '}
-                        {streak.best}
-                        {!scheduledToday ? ' · Not scheduled today' : ''}
-                      </div>
-                    </div>
-                    <Button variant="ghost" size="sm" onClick={() => openEditor(habit)}>
-                      Edit
-                    </Button>
-                  </div>
-                );
-              })}
+              {dueHabits.map(renderHabit)}
+              {notTodayHabits.length > 0 && (
+                <div>
+                  <button
+                    type="button"
+                    aria-expanded={showNotTodayHabits}
+                    onClick={() => setShowNotTodayHabits((v) => !v)}
+                    className="flex items-center gap-1.5 rounded-md px-1 py-1 text-sm font-medium text-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <ChevronDown
+                      size={14}
+                      className={cn('transition-transform', showNotTodayHabits && 'rotate-180')}
+                    />
+                    Not scheduled today ({notTodayHabits.length})
+                  </button>
+                  {showNotTodayHabits && (
+                    <div className="mt-2 space-y-3">{notTodayHabits.map(renderHabit)}</div>
+                  )}
+                </div>
+              )}
               {habits.length === 0 && <p className="text-sm text-muted">No habits yet.</p>}
             </div>
           </Section>

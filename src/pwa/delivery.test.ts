@@ -6,6 +6,7 @@ import { createItem, normalizeItem } from '@/domain/itemFactory';
 import { expandOccurrences } from '@/domain/recurrence';
 import type { Item } from '@/types';
 import { DIGEST_TAG, deliver, deliverDigest, undeliveredCount } from './delivery';
+import type { AppNotificationOptions } from './notifications';
 
 /** The real sweep, captured so the mock can be re-armed after `restoreAllMocks`. */
 const recurrence = vi.hoisted(() => ({ expand: undefined as unknown }));
@@ -268,7 +269,8 @@ describe('deliverDigest', () => {
     expect(await reminderLogRepo.wasFired(DIGEST_TAG, todayKey)).toBe(true);
     expect(toasts).toEqual([
       {
-        message: 'Daily digest — 1 scheduled today · 0 overdue · 0 habits',
+        message:
+          'Daily digest — 1 pending today · 0 overdue · 0 bills due in next 7 days · 0 habits left today',
         tone: 'info',
         duration: 10000,
       },
@@ -277,6 +279,77 @@ describe('deliverDigest', () => {
     await deliverDigest(items, today, options);
     expect(show).toHaveBeenCalledTimes(3);
     expect(toasts).toHaveLength(1);
+  });
+
+  it('counts mixed statuses by occurrence, bills per currency, habits left, and routes to Today', async () => {
+    const at = (id: string, kind: Item['kind'], start: string, patch: object = {}): Item =>
+      normalizeItem({ ...createItem({ kind, start }), id, ...patch } as Partial<Item>);
+    const weekly = (id: string, status: Item['status'], occ: Record<string, string>) =>
+      at(id, 'task', '2024-06-03', {
+        status,
+        recurrence: {
+          freq: 'weekly',
+          interval: 1,
+          weekStartsOn: 1,
+          byWeekday: [1],
+          exceptions: [],
+          overrides: {},
+        },
+        occurrences: Object.fromEntries(
+          Object.entries(occ).map(([k, status]) => [k, { status, completedAt: null }]),
+        ),
+      });
+    const bill = (id: string, start: string, amount: number, currency: string, patch = {}) =>
+      at(id, 'bill', start, { data: { amount, currency, payments: {} }, ...patch });
+    const items = [
+      at('pending', 'task', '2024-06-10'),
+      at('done', 'task', '2024-06-10', { status: 'done' }),
+      at('cancelled', 'task', '2024-06-10', { status: 'cancelled' }),
+      // Item done, but today's occurrence is todo: counts pending, not overdue.
+      weekly('occ-todo', 'done', { '2024-06-03': 'done', '2024-06-10': 'todo' }),
+      // Item todo, but today's occurrence is done and last week's cancelled.
+      weekly('occ-done', 'todo', { '2024-06-03': 'cancelled', '2024-06-10': 'done' }),
+      at('overdue', 'task', '2024-06-09'),
+      at('overdue-cancelled', 'task', '2024-06-08', { status: 'cancelled' }),
+      at('overdue-done', 'task', '2024-06-08', { status: 'done' }),
+      at('habit-left', 'habit', '2024-06-10'),
+      at('habit-done', 'habit', '2024-06-10', {
+        occurrences: { '2024-06-10': { status: 'done', completedAt: null } },
+      }),
+      at('habit-cancelled', 'habit', '2024-06-10', {
+        occurrences: { '2024-06-10': { status: 'cancelled', completedAt: null } },
+      }),
+      at('habit-not-today', 'habit', '2024-06-11'),
+      bill('bill-a', '2024-06-10', 10, 'USD'),
+      bill('bill-b', '2024-06-10', 15, 'USD'),
+      bill('bill-c', '2024-06-13', 5, 'EUR'),
+      bill('bill-paid', '2024-06-10', 99, 'USD', {
+        data: {
+          amount: 99,
+          currency: 'USD',
+          payments: { '2024-06-10': { paidAt: 1, amount: 99 } },
+        },
+      }),
+      bill('bill-cancelled', '2024-06-12', 7, 'EUR', { status: 'cancelled' }),
+      bill('bill-done', '2024-06-10', 77, 'USD', { status: 'done' }),
+      bill('bill-far', '2024-06-20', 1000, 'USD'),
+    ];
+    let shownOptions: AppNotificationOptions | undefined;
+    await deliverDigest(items, today, {
+      show: async (_title, options) => {
+        shownOptions = options;
+        return true;
+      },
+      pushToast: record,
+      isVisible: () => false,
+      notifyEnabled: true,
+    });
+
+    expect(shownOptions?.body).toBe(
+      '2 pending today · 1 overdue · 3 bills due in next 7 days (2 today, EUR 5, USD 25) · 1 habits left today',
+    );
+    expect(shownOptions?.data).toEqual({ itemId: '', occKey: todayKey, route: '/today' });
+    expect(toasts).toEqual([]);
   });
 });
 
@@ -367,7 +440,8 @@ describe('notificationsEnabled gate', () => {
     expect(shown).toBe(true);
     expect(toasts).toEqual([
       {
-        message: 'Daily digest — 1 scheduled today · 0 overdue · 0 habits',
+        message:
+          'Daily digest — 1 pending today · 0 overdue · 0 bills due in next 7 days · 0 habits left today',
         tone: 'info',
         duration: 10000,
       },

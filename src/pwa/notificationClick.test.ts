@@ -79,6 +79,40 @@ describe('handleNotificationClick', () => {
     });
   });
 
+  it('carries a digest route to the window client instead of opening one', async () => {
+    const { client, postMessage } = fakeClient();
+    const { clients, openWindow } = fakeClients([client]);
+    const { notification } = fakeNotification({
+      itemId: '',
+      occKey: '2024-06-10',
+      route: '/today',
+    });
+
+    await handleNotificationClick(clients, notification, undefined);
+
+    expect(postMessage).toHaveBeenCalledWith({
+      type: 'OPEN_ITEM',
+      itemId: '',
+      occKey: '2024-06-10',
+      action: undefined,
+      route: '/today',
+    });
+    expect(openWindow).not.toHaveBeenCalled();
+  });
+
+  it('opens the Today route directly when no window client is open', async () => {
+    const { clients, openWindow } = fakeClients([]);
+    const { notification } = fakeNotification({
+      itemId: '',
+      occKey: '2024-06-10',
+      route: '/today',
+    });
+
+    await handleNotificationClick(clients, notification, undefined);
+
+    expect(openWindow).toHaveBeenCalledWith('./#/today');
+  });
+
   it('uses only the first client when several windows are open', async () => {
     const first = fakeClient();
     const second = fakeClient();

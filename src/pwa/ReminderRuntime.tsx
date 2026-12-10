@@ -176,8 +176,15 @@ export function ReminderRuntime() {
 
     const onWorkerMessage = (event: MessageEvent) => {
       const data = event.data as
-        { type?: string; itemId?: string; occKey?: string; action?: string } | undefined;
-      if (data?.type !== 'OPEN_ITEM' || !data.itemId) return;
+        | { type?: string; itemId?: string; occKey?: string; action?: string; route?: string }
+        | undefined;
+      if (data?.type !== 'OPEN_ITEM') return;
+      // A digest click carries no item; it lands on Today.
+      if (data.route === '/today') {
+        window.location.hash = '#/today';
+        return;
+      }
+      if (!data.itemId) return;
       void itemRepo
         .get(data.itemId)
         .then(async (item) => {

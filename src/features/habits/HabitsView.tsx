@@ -100,6 +100,13 @@ export function HabitsView() {
     [habits, windowStart, windowEnd, today],
   );
 
+  const dueTodayCount = habitData.filter((row) => row.scheduledToday).length;
+  const doneDueToday = habitData.filter(
+    (row) =>
+      row.scheduledToday &&
+      (row.doneByDay.get(today) ?? 0) >= Math.max(1, row.habit.data.target.count),
+  ).length;
+
   const markToday = async (habit: Item) => {
     await toggleHabitOccurrence(habit);
   };
@@ -110,6 +117,11 @@ export function HabitsView() {
         <div>
           <h1 className="text-2xl font-bold text-fg">Habits</h1>
           <p className="text-sm text-muted">Don't break the chain.</p>
+          {habits.length > 0 && (
+            <p className="text-sm text-muted">
+              {doneDueToday}/{dueTodayCount} done today
+            </p>
+          )}
         </div>
         <Button
           variant="primary"

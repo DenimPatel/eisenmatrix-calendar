@@ -3,6 +3,8 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from '@/App';
+import { settingsRepo } from '@/db/repository';
+import { DEFAULT_SETTINGS } from '@/types';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -84,6 +86,17 @@ async function waitForText(host: HTMLElement, text: string, timeout = 3000): Pro
   throw new Error(`Timed out waiting for "${text}"`);
 }
 
+async function waitForH1(host: HTMLElement, text: string, timeout = 3000): Promise<void> {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    if (host.querySelector('h1')?.textContent?.trim() === text) return;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+  }
+  throw new Error(`Timed out waiting for h1 "${text}"`);
+}
+
 describe('App route splitting', () => {
   it('renders the eager Today view without waiting on a chunk', async () => {
     const mounted = await mountApp('#/today');
@@ -96,6 +109,47 @@ describe('App route splitting', () => {
     const mounted = await mountApp('#/matrix');
     await waitForText(mounted.host, 'Eisenhower Matrix');
     expect(mounted.host.textContent).toContain('Eisenhower Matrix');
+    await mounted.unmount();
+  });
+});
+
+describe('App default view redirect', () => {
+  afterEach(async () => {
+    await settingsRepo.remove('app');
+  });
+
+  async function seed(defaultView: string): Promise<void> {
+    // A previous mount's fire-and-forget boot migrations can still be writing
+    // the `app` row; flush macrotasks so their writes land before this seed.
+    for (let turn = 0; turn < 30; turn++) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    }
+    await settingsRepo.set('app', { ...DEFAULT_SETTINGS, defaultView });
+  }
+
+  it('redirects root to the stored default view', async () => {
+    await seed('calendar');
+    const mounted = await mountApp('#/');
+    await waitForH1(mounted.host, 'Calendar');
+    expect(window.location.hash).toBe('#/calendar');
+    await mounted.unmount();
+  });
+
+  it('falls back to Today for an unknown stored view', async () => {
+    await seed('bogus-legacy');
+    const mounted = await mountApp('#/');
+    await waitForH1(mounted.host, 'Today');
+    expect(window.location.hash).toBe('#/today');
+    await mounted.unmount();
+  });
+
+  it('does not redirect a deep link to the stored default view', async () => {
+    await seed('today');
+    const mounted = await mountApp('#/calendar');
+    await waitForH1(mounted.host, 'Calendar');
+    expect(window.location.hash).toBe('#/calendar');
     await mounted.unmount();
   });
 });

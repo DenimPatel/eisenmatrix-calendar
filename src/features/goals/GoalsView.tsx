@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Plus, Target } from 'lucide-react';
+import { Minus, Plus, Target } from 'lucide-react';
 import { useItems } from '@/hooks/useData';
 import { useUiStore } from '@/store/useUiStore';
 import { Button } from '@/components/ui/Button';
@@ -8,8 +8,14 @@ import { ProgressRing } from '@/components/ui/ProgressRing';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { createItem } from '@/domain/itemFactory';
 import { goalProgress } from '@/domain/stats';
-import { createItemsPersisted, toggleDone } from '@/domain/itemActions';
+import {
+  adjustNumericGoalCurrent,
+  createItemsPersisted,
+  setNumericGoalCurrent,
+  toggleDone,
+} from '@/domain/itemActions';
 import { HORIZON_LABELS } from '@/lib/labels';
+import { dueCountdown } from '@/lib/date';
 import { Checkbox } from '@/components/ui/Form';
 import { cn } from '@/lib/cn';
 import type { GoalItem, Item } from '@/types';
@@ -18,6 +24,7 @@ export function GoalsView() {
   const items = useItems();
   const openEditor = useUiStore((s) => s.openEditor);
   const [milestoneDraft, setMilestoneDraft] = useState<Record<string, string>>({});
+  const [numericDrafts, setNumericDrafts] = useState<Record<string, string>>({});
 
   const goals = useMemo(
     () =>
@@ -42,6 +49,24 @@ export function GoalsView() {
     if (!title) return;
     await createItemsPersisted([createItem({ kind: 'task', title, parentId: goalId })]);
     setMilestoneDraft((prev) => ({ ...prev, [goalId]: '' }));
+  };
+
+  const adjustNumericCurrent = (goal: GoalItem, delta: number) => {
+    setNumericDrafts((prev) =>
+      Object.fromEntries(Object.entries(prev).filter(([id]) => id !== goal.id)),
+    );
+    void adjustNumericGoalCurrent(goal.id, delta);
+  };
+  const commitNumericDraft = (goal: GoalItem) => {
+    const parsed = Number(numericDrafts[goal.id] ?? Math.max(0, goal.data.metric.current ?? 0));
+    const next = Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
+    setNumericDrafts((prev) => ({ ...prev, [goal.id]: String(next) }));
+    void setNumericGoalCurrent(goal.id, next);
+  };
+  const onNumericInput = (goal: GoalItem, raw: string) => {
+    setNumericDrafts((prev) => ({ ...prev, [goal.id]: raw }));
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed)) void setNumericGoalCurrent(goal.id, Math.max(0, parsed));
   };
 
   return (
@@ -83,6 +108,8 @@ export function GoalsView() {
           {goals.map((goal) => {
             const children = childrenByGoal.get(goal.id) ?? [];
             const progress = goalProgress(goal, children);
+            const pct = Math.min(100, Math.max(0, progress.percent));
+            const countdown = dueCountdown(goal.dueAt);
             return (
               <div key={goal.id} className="card flex flex-col gap-3 p-4">
                 <div className="flex items-start gap-3">
@@ -104,6 +131,19 @@ export function GoalsView() {
                     </button>
                     <div className="mt-1 flex flex-wrap items-center gap-1.5">
                       <Badge tone="accent">{HORIZON_LABELS[goal.data.horizon]}</Badge>
+                      {countdown && (
+                        <Badge
+                          tone={
+                            countdown.days < 0
+                              ? 'danger'
+                              : countdown.days === 0
+                                ? 'warning'
+                                : 'muted'
+                          }
+                        >
+                          {countdown.label}
+                        </Badge>
+                      )}
                       <span className="text-xs text-muted">{progress.label}</span>
                     </div>
                     {goal.data.why && (
@@ -155,11 +195,58 @@ export function GoalsView() {
                 )}
 
                 {goal.data.metric.type === 'numeric' && (
-                  <div className="h-2 overflow-hidden rounded-full bg-border">
-                    <div
-                      className="h-full rounded-full bg-accent transition-all"
-                      style={{ width: `${progress.percent}%` }}
-                    />
+                  <div className="space-y-2">
+                    <div className="h-2 overflow-hidden rounded-full bg-border">
+                      <div
+                        data-goal-bar-fill=""
+                        className="h-full rounded-full bg-accent transition-all"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 w-8 shrink-0 px-0"
+                        aria-label={`Decrease ${goal.title || 'Untitled goal'} progress by 1`}
+                        onClick={() => adjustNumericCurrent(goal, -1)}
+                      >
+                        <Minus size={14} />
+                      </Button>
+                      <input
+                        type="number"
+                        min={0}
+                        step="any"
+                        inputMode="decimal"
+                        className="input h-8 min-w-0 flex-1 text-xs"
+                        aria-label={`Set ${goal.title || 'Untitled goal'} current progress`}
+                        value={
+                          numericDrafts[goal.id] ??
+                          String(Math.max(0, goal.data.metric.current ?? 0))
+                        }
+                        onChange={(e) => onNumericInput(goal, e.target.value)}
+                        onBlur={() => commitNumericDraft(goal)}
+                        onKeyDown={(e) => e.key === 'Enter' && commitNumericDraft(goal)}
+                      />
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 w-8 shrink-0 px-0"
+                        aria-label={`Increase ${goal.title || 'Untitled goal'} progress by 1`}
+                        onClick={() => adjustNumericCurrent(goal, 1)}
+                      >
+                        <Plus size={14} />
+                      </Button>
+                      <Button
+                        variant="subtle"
+                        size="sm"
+                        className="h-8 shrink-0"
+                        aria-label={`Set ${goal.title || 'Untitled goal'} progress`}
+                        onClick={() => commitNumericDraft(goal)}
+                      >
+                        Set
+                      </Button>
+                    </div>
                   </div>
                 )}
               </div>

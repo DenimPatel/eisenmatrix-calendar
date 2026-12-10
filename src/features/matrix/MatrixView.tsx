@@ -1,6 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Plus } from 'lucide-react';
-import { useItems } from '@/hooks/useData';
+import { useItems, useSetting } from '@/hooks/useData';
+import { settingsRepo } from '@/db/repository';
+import { DEFAULT_SETTINGS, type AppSettings } from '@/types/settings';
 import { useUiStore } from '@/store/useUiStore';
 import { QUADRANT_IDS, QUADRANTS, itemsInQuadrant, priorityScore } from '@/domain/eisenhower';
 import { Droppable } from '@/features/shell/Droppable';
@@ -21,7 +23,8 @@ const QUADRANT_TEXT: Record<QuadrantId, string> = {
 export function MatrixView() {
   const items = useItems();
   const openEditor = useUiStore((s) => s.openEditor);
-  const [hideDone, setHideDone] = useState(true);
+  const settings = useSetting<AppSettings>('app', DEFAULT_SETTINGS);
+  const hideDone = settings.matrixHideDone ?? DEFAULT_SETTINGS.matrixHideDone;
 
   const matrixItems = useMemo(
     () =>
@@ -45,7 +48,14 @@ export function MatrixView() {
           <p className="text-sm text-muted">Drag items between quadrants to reprioritise.</p>
         </div>
         <label className="flex items-center gap-2 text-sm text-muted">
-          <Checkbox checked={hideDone} onChange={(e) => setHideDone(e.target.checked)} />
+          <Checkbox
+            checked={hideDone}
+            onChange={(e) => {
+              void settingsRepo
+                .merge<AppSettings>('app', { matrixHideDone: e.target.checked }, DEFAULT_SETTINGS)
+                .catch(() => undefined);
+            }}
+          />
           Hide completed
         </label>
       </div>

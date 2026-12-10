@@ -1,5 +1,7 @@
 export type ThemePreference = 'system' | 'light' | 'dark';
 
+export type CalendarMode = 'day' | 'week' | 'month' | 'year';
+
 export interface Settings {
   key: string;
   value: unknown;
@@ -20,6 +22,10 @@ export interface AppSettings {
    */
   notificationsEnabled: boolean;
   defaultView: string;
+  calendarMode: CalendarMode;
+  /** Local `YYYY-MM-DD` calendar anchor; `''` means today. Day mode ignores it on remount. */
+  calendarAnchor: string;
+  matrixHideDone: boolean;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -29,6 +35,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   digestTime: '08:00',
   notificationsEnabled: false,
   defaultView: 'today',
+  calendarMode: 'month',
+  calendarAnchor: '',
+  matrixHideDone: true,
 };
 
 export interface SettingsKey {

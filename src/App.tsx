@@ -1,6 +1,8 @@
-import { Suspense, useEffect, useRef } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AppShell } from '@/features/shell/AppShell';
+import { resolveDefaultView } from '@/features/shell/nav';
+import { DEFAULT_SETTINGS, type AppSettings } from '@/types';
 import { RouteAnnouncer } from '@/features/shell/RouteAnnouncer';
 import { TodayView } from '@/features/today/TodayView';
 import { ItemEditorSheet } from '@/features/item/ItemEditorSheet';
@@ -67,6 +69,31 @@ export interface BootEffects {
 }
 
 /**
+ * Root-only redirect to the stored default view. Renders nothing until the
+ * setting has loaded, so a stored non-Today view is not first bounced to
+ * `/today` by the fallback value; a load failure falls back to `/today`.
+ * Deep links never pass through here, and the catch-all below stays `/today`.
+ */
+function RootRedirect() {
+  const [target, setTarget] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    settingsRepo
+      .get<AppSettings>('app', DEFAULT_SETTINGS)
+      .then((settings) => {
+        if (alive) setTarget(resolveDefaultView(settings.defaultView));
+      })
+      .catch(() => {
+        if (alive) setTarget('/today');
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return target ? <Navigate to={target} replace /> : null;
+}
+
+/**
  * Route content with the lazy-chunk boundary. The boundary is keyed by the current
  * pathname so navigating away from a view that failed to load clears the error and
  * renders the new route instead of leaving the nav rail stuck on the alert.
@@ -77,7 +104,7 @@ function RoutedViews() {
     <RouteErrorBoundary resetKey={location.pathname}>
       <Suspense fallback={<RouteFallback />}>
         <Routes>
-          <Route path="/" element={<Navigate to="/today" replace />} />
+          <Route path="/" element={<RootRedirect />} />
           <Route path="/today" element={<TodayView />} />
           <Route path="/calendar" element={<CalendarView />} />
           <Route path="/matrix" element={<MatrixView />} />

@@ -32,6 +32,22 @@ export const NAV_ITEMS: NavItem[] = [
   { to: '/settings', label: 'Settings', icon: Settings, shortcut: '' },
 ];
 
+/** Nav destinations that may be the landing view: every route except Settings. */
+export const DEFAULT_VIEW_ITEMS: NavItem[] = NAV_ITEMS.filter((item) => item.to !== '/settings');
+
+/**
+ * Resolves a stored `defaultView` to a route path, accepting the bare form
+ * (`'calendar'`, the existing default) and the path/hash forms (`'/calendar'`,
+ * `'#/calendar'`). Anything else — unknown, legacy, Settings, or non-string —
+ * falls back to `/today`.
+ */
+export function resolveDefaultView(value: unknown): string {
+  if (typeof value !== 'string') return '/today';
+  const bare = value.trim().replace(/^#/, '').replace(/^\/+/, '').replace(/\/+$/, '');
+  const path = `/${bare}`;
+  return DEFAULT_VIEW_ITEMS.some((item) => item.to === path) ? path : '/today';
+}
+
 export const BASE_TITLE = 'EisenMatrix Calendar';
 
 export interface RouteMeta {

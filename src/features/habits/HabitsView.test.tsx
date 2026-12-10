@@ -269,6 +269,49 @@ describe('HabitsView heatmap legend and text summary', () => {
   });
 });
 
+describe('HabitsView due-today progress', () => {
+  it('shows due-today progress in the header', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      // Tuesday 2026-07-21; weekly habit is Monday-only.
+      vi.setSystemTime(new Date('2026-07-21T12:00:00'));
+      const doneTitle = `Stretch ${++habitSeq}`;
+      const openTitle = `Stretch ${++habitSeq}`;
+      const mondayTitle = `Stretch ${++habitSeq}`;
+      const monday = createItem({ kind: 'habit', title: mondayTitle, start: '2026-07-20' });
+      await itemRepo.create({
+        ...createItem({ kind: 'habit', title: doneTitle, start: '2026-07-21' }),
+        occurrences: { '2026-07-21': { status: 'done', completedAt: Date.now() } },
+      });
+      await itemRepo.create(createItem({ kind: 'habit', title: openTitle, start: '2026-07-21' }));
+      await itemRepo.create({
+        ...monday,
+        recurrence: { ...monday.recurrence!, freq: 'weekly', byWeekday: [1] },
+      });
+      await settingsRepo.set('app', { ...DEFAULT_SETTINGS, weekStartsOn: 1 });
+      await act(async () => {
+        root.render(<HabitsView />);
+      });
+      await waitForHeatmap(host, mondayTitle);
+      expect(host.textContent).toContain('1/2 done today');
+      expect(
+        host.querySelector<HTMLButtonElement>(
+          `button[aria-label="Not scheduled today: ${mondayTitle}"]`,
+        )?.disabled,
+      ).toBe(true);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      host.remove();
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('HabitsView weekStartsOn', () => {
   it('renders a Sunday-first heatmap when weekStartsOn is 0', async () => {
     const mounted = await mountHabits(0);

@@ -306,4 +306,26 @@ describe('ReminderRuntime snooze writer', () => {
       expect(absolutes[0].absolute).toBeLessThan(pressedAt + minutes * 60_000 + 5_000);
     }
   });
+
+  it('lands a digest click with no item on Today', async () => {
+    const sw = stubServiceWorker();
+    await mountRuntime();
+    window.location.hash = '#/settings';
+
+    await act(async () => {
+      sw.dispatchEvent(
+        new MessageEvent('message', {
+          data: {
+            type: 'OPEN_ITEM',
+            itemId: '',
+            occKey: formatISODate(new Date()),
+            route: '/today',
+          },
+        }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(window.location.hash).toBe('#/today');
+  });
 });

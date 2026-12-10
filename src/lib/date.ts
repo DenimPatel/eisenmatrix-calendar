@@ -146,6 +146,18 @@ export function calendarDaysBetween(a: Date, b: Date): number {
   return Math.round(ms / 86_400_000);
 }
 
+/** Local countdown to a due date: `Xd left` / `Due today` / `Xd overdue`, else null. */
+export function dueCountdown(
+  dueAt: string | null | undefined,
+  today: Date = new Date(),
+): { days: number; label: string } | null {
+  const due = parseLocalDate(dueAt);
+  if (!due) return null;
+  const days = calendarDaysBetween(today, due);
+  const label = days > 0 ? `${days}d left` : days < 0 ? `${-days}d overdue` : 'Due today';
+  return { days, label };
+}
+
 /** Clamp a day-of-month to a valid day in the given month (handles 31st -> Feb 28/29). */
 export function clampDayOfMonth(year: number, monthIndex: number, day: number): number {
   const last = new Date(year, monthIndex + 1, 0).getDate();

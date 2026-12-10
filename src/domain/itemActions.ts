@@ -155,7 +155,7 @@ async function patchItemAtomic(
   const result = await itemRepo.updateAtomic(id, (existing) => {
     const patch = build(existing);
     if (!patch) return null;
-    return { ...patch, history: appendHistory(existing, patch) };
+    return { ...patch, history: patch.history ?? appendHistory(existing, patch) };
   });
   if (!result) return undefined;
   pushUndo(options?.undoLabel ?? `Change “${result.before.title}”`, async () => {
@@ -406,6 +406,30 @@ export async function setPriority(
   importance: Priority,
 ): Promise<void> {
   await patchItem(item.id, { urgency, importance }, { silent: true });
+}
+
+// Quick-log numeric goal progress: atomic read-modify-write, silent, history-free.
+async function patchNumericGoal(id: string, next: (current: number) => number) {
+  return patchItemAtomic(
+    id,
+    (stored) => {
+      if (stored.kind !== 'goal' || stored.data.metric.type !== 'numeric') return null;
+      const current = stored.data.metric.current ?? 0;
+      const value = next(current);
+      if (value === current) return null;
+      const metric = { ...stored.data.metric, current: value };
+      return { data: { ...stored.data, metric }, history: stored.history.slice(-MAX_HISTORY) };
+    },
+    { silent: true },
+  );
+}
+
+export async function setNumericGoalCurrent(id: string, current: number) {
+  return Number.isFinite(current) ? patchNumericGoal(id, () => Math.max(0, current)) : undefined;
+}
+
+export async function adjustNumericGoalCurrent(id: string, delta: number) {
+  return Number.isFinite(delta) ? patchNumericGoal(id, (c) => Math.max(0, c + delta)) : undefined;
 }
 
 export async function updateOccurrence(

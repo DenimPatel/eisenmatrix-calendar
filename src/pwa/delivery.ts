@@ -2,7 +2,7 @@ import { reminderFailureRepo, reminderLogRepo } from '@/db/repository';
 import { expandOccurrences } from '@/domain/recurrence';
 import { addDays, endOfDay, formatISODate, startOfDay } from '@/lib/date';
 import { useUiStore, type Toast } from '@/store/useUiStore';
-import type { Item } from '@/types';
+import type { BillItem, Item, Occurrence } from '@/types';
 import { showAppNotification, type AppNotificationOptions } from './notifications';
 
 export const DIGEST_TAG = '__digest__';
@@ -121,6 +121,62 @@ export async function undeliveredCount(): Promise<number> {
  */
 let lastDigestBuild: { items: Item[]; dayKey: string; body: string } | null = null;
 
+function isUnpaidBill(occ: Occurrence): occ is Occurrence & { item: BillItem } {
+  return (
+    occ.item.kind === 'bill' &&
+    occ.status !== 'done' &&
+    occ.status !== 'cancelled' &&
+    !occ.item.data.payments?.[occ.occKey]
+  );
+}
+
+/**
+ * Digest body from occurrence status (as on Today), never `item.status`: pending
+ * today excludes done/cancelled (bills and habits have their own segments),
+ * overdue excludes done/cancelled habits, bills are unpaid occurrences due
+ * today/within 7 days totalled per currency, habits are due-today remaining.
+ */
+export function buildDigestBody(items: Item[], now: Date): string {
+  const visible = items.filter((item) => !item.archivedAt);
+  const dayStart = startOfDay(now);
+  const dayEnd = endOfDay(now);
+  const expand = (from: Date, to: Date) =>
+    visible.flatMap((item) => expandOccurrences(item, from, to));
+  const todayOccs = expand(dayStart, dayEnd);
+  const pendingToday = todayOccs.filter(
+    (occ) =>
+      occ.item.kind !== 'habit' &&
+      occ.item.kind !== 'bill' &&
+      occ.status !== 'done' &&
+      occ.status !== 'cancelled',
+  ).length;
+  const overdue = expand(addDays(dayStart, -30), addDays(dayStart, -1)).filter(
+    (occ) => occ.item.kind !== 'habit' && occ.status !== 'done' && occ.status !== 'cancelled',
+  ).length;
+  const billsToday = todayOccs.filter(isUnpaidBill);
+  const billsWeek = expand(dayStart, addDays(dayEnd, 7)).filter(isUnpaidBill);
+  const totals = new Map<string, number>();
+  for (const occ of billsWeek) {
+    const { currency, amount } = occ.item.data;
+    totals.set(currency, Math.round(((totals.get(currency) ?? 0) + amount) * 100) / 100);
+  }
+  const totalText = [...totals.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([currency, total]) => `${currency} ${total}`)
+    .join(', ');
+  const billsText = billsWeek.length
+    ? `${billsWeek.length} bills due in next 7 days (${billsToday.length} today, ${totalText})`
+    : '0 bills due in next 7 days';
+  const habitsLeft = new Set(
+    todayOccs
+      .filter(
+        (occ) => occ.item.kind === 'habit' && occ.status !== 'done' && occ.status !== 'cancelled',
+      )
+      .map((occ) => occ.item.id),
+  ).size;
+  return `${pendingToday} pending today · ${overdue} overdue · ${billsText} · ${habitsLeft} habits left today`;
+}
+
 /** Daily digest; same delivery rule as `deliver`, no per-occurrence actions. */
 export async function deliverDigest(
   items: Item[],
@@ -143,16 +199,7 @@ export async function deliverDigest(
   if (cached) {
     body = cached.body;
   } else {
-    const todayOccurrences = items.flatMap((item) =>
-      expandOccurrences(item, startOfDay(now), endOfDay(now)),
-    );
-    const overdue = items
-      .flatMap((item) =>
-        expandOccurrences(item, addDays(startOfDay(now), -30), addDays(startOfDay(now), -1)),
-      )
-      .filter((occ) => occ.status !== 'done' && occ.item.kind !== 'habit').length;
-    const habitsLeft = items.filter((i) => i.kind === 'habit').length;
-    body = `${todayOccurrences.length} scheduled today · ${overdue} overdue · ${habitsLeft} habits`;
+    body = buildDigestBody(items, now);
     lastDigestBuild = { items, dayKey: todayKey, body };
   }
 
@@ -166,7 +213,11 @@ export async function deliverDigest(
     {
       toastDuration: 10000,
       toastTitle: 'Daily digest',
-      notification: { body, tag: DIGEST_TAG, data: { itemId: '', occKey: todayKey } },
+      notification: {
+        body,
+        tag: DIGEST_TAG,
+        data: { itemId: '', occKey: todayKey, route: '/today' },
+      },
       ...options,
       recordFailure: false,
     },

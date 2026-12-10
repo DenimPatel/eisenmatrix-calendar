@@ -1,6 +1,7 @@
 export interface NotificationClickData {
   itemId?: string;
   occKey?: string;
+  route?: string;
 }
 
 export interface NotificationClickPayload {
@@ -8,6 +9,7 @@ export interface NotificationClickPayload {
   itemId?: string;
   occKey?: string;
   action?: string;
+  route?: string;
 }
 
 export interface NotificationLike {
@@ -46,12 +48,13 @@ export async function handleNotificationClick(
     itemId: data.itemId,
     occKey: data.occKey,
     action,
+    route: data.route,
   };
   if (windowClients.length > 0) {
     const client = windowClients[0];
     await client.focus();
     client.postMessage(payload);
   } else {
-    await clients.openWindow('./');
+    await clients.openWindow(data.route === '/today' ? './#/today' : './');
   }
 }

@@ -46,6 +46,7 @@ import {
   type StoragePersistenceState,
 } from '@/lib/storage';
 import { cn } from '@/lib/cn';
+import { DEFAULT_VIEW_ITEMS, resolveDefaultView } from '@/features/shell/nav';
 
 function describeError(error: unknown): string {
   if (error instanceof Error && error.message) return error.message;
@@ -362,6 +363,18 @@ export function SettingsView() {
           </div>
         </Field>
         <div className="mt-3">
+          <Field label="Default view">
+            <Select
+              value={resolveDefaultView(settings.defaultView).slice(1)}
+              onChange={(e) => void persist({ defaultView: e.target.value })}
+              options={DEFAULT_VIEW_ITEMS.map((item) => ({
+                value: item.to.slice(1),
+                label: item.label,
+              }))}
+            />
+          </Field>
+        </div>
+        <div className="mt-3">
           <Field label="Week starts on">
             <Select
               value={String(settings.weekStartsOn)}
@@ -397,7 +410,9 @@ export function SettingsView() {
         <div className="flex items-center justify-between">
           <div className="text-sm">
             <div className="text-fg">Daily digest</div>
-            <div className="text-xs text-muted">Overdue items, today's agenda, bills, habits.</div>
+            <div className="text-xs text-muted">
+              Pending today, overdue items, bills due in next 7 days, and habits left today.
+            </div>
           </div>
           <div className="flex items-center gap-2">
             <input

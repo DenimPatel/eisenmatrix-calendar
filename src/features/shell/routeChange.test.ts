@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { BASE_TITLE, NAV_ITEMS, ROUTE_META, routeMetaFor } from './nav';
+import {
+  BASE_TITLE,
+  DEFAULT_VIEW_ITEMS,
+  NAV_ITEMS,
+  ROUTE_META,
+  resolveDefaultView,
+  routeMetaFor,
+} from './nav';
 import { isTypingElement, planRouteChange } from './routeChange';
 
 describe('route metadata', () => {
@@ -19,6 +26,33 @@ describe('route metadata', () => {
   it('returns null for unknown routes', () => {
     expect(routeMetaFor('/nope')).toBeNull();
     expect(routeMetaFor('/')).toBeNull();
+  });
+});
+
+describe('resolveDefaultView', () => {
+  it('allows every nav destination except Settings', () => {
+    expect(DEFAULT_VIEW_ITEMS.map((item) => item.to)).toEqual(
+      NAV_ITEMS.filter((item) => item.to !== '/settings').map((item) => item.to),
+    );
+    for (const item of DEFAULT_VIEW_ITEMS) {
+      expect(resolveDefaultView(item.to.slice(1))).toBe(item.to);
+    }
+  });
+
+  it.each([
+    ['/calendar', '/calendar'],
+    ['#/matrix', '/matrix'],
+    ['lists/', '/lists'],
+    ['settings', '/today'],
+    ['/settings', '/today'],
+    ['bogus', '/today'],
+    ['', '/today'],
+  ])('resolves %j to %s', (input, expected) => {
+    expect(resolveDefaultView(input)).toBe(expected);
+  });
+
+  it.each([[undefined], [null], [42], [{}]])('falls back to /today for non-string %j', (value) => {
+    expect(resolveDefaultView(value)).toBe('/today');
   });
 });
 

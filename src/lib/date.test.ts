@@ -12,6 +12,7 @@ import {
   clampDayOfMonth,
   firstDayOfISOWeek,
   calendarDaysBetween,
+  dueCountdown,
 } from './date';
 
 describe('date utils', () => {
@@ -92,5 +93,20 @@ describe('time-of-day helpers', () => {
     expect(stripTime('2024-03-09')).toBe('2024-03-09');
     expect(stripTime('')).toBeNull();
     expect(stripTime(null)).toBeNull();
+  });
+});
+
+describe('dueCountdown', () => {
+  const today = new Date(2026, 0, 15, 23, 59);
+  it('reports local days left, due today, and days overdue', () => {
+    expect(dueCountdown('2026-01-27', today)).toEqual({ days: 12, label: '12d left' });
+    expect(dueCountdown('2026-01-15T08:00', today)).toEqual({ days: 0, label: 'Due today' });
+    expect(dueCountdown('2026-01-12', today)).toEqual({ days: -3, label: '3d overdue' });
+  });
+  it('returns null without a parseable dueAt (never invents one)', () => {
+    expect(dueCountdown(null, today)).toBeNull();
+    expect(dueCountdown(undefined, today)).toBeNull();
+    expect(dueCountdown('', today)).toBeNull();
+    expect(dueCountdown('not-a-date', today)).toBeNull();
   });
 });
