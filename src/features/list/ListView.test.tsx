@@ -651,3 +651,276 @@ describe('ListView inline add', () => {
     await unmount(mounted);
   });
 });
+
+describe('ListView complete toggle (#174)', () => {
+  it('completes and uncompletes from a 44px toggle distinct from the selection checkbox', async () => {
+    const item = createItem({ kind: 'task', title: 'Toggle me' });
+    await itemRepo.create(item);
+    const mounted = await mountList();
+    await waitForRow(mounted.host, 'Toggle me');
+
+    const toggle = () =>
+      mounted.host.querySelector<HTMLButtonElement>('button[aria-label="Mark Toggle me done"]') ??
+      mounted.host.querySelector<HTMLButtonElement>(
+        'button[aria-label="Mark Toggle me not done"]',
+      )!;
+    const selection = mounted.host.querySelector<HTMLInputElement>(
+      'input[aria-label="Select Toggle me"]',
+    );
+    expect(selection).not.toBeNull();
+    expect(toggle()).not.toBeNull();
+    expect(toggle() as unknown as HTMLElement).not.toBe(selection);
+    expect(toggle().className).toContain('h-11');
+    expect(toggle().className).toContain('w-11');
+    expect(toggle().className).toContain('motion-safe:transition-colors');
+    expect(toggle().getAttribute('aria-pressed')).toBe('false');
+
+    await act(async () => {
+      toggle().click();
+    });
+    await waitFor(
+      () => useUiStore.getState().toasts.some((t) => t.message === 'Completed “Toggle me”'),
+      'complete toast did not appear',
+    );
+    expect((await itemRepo.get(item.id))!.status).toBe('done');
+    expect(useUiStore.getState().toasts.at(-1)?.actionLabel).toBe('Undo');
+    expect(useUiStore.getState().undoStack).toHaveLength(1);
+    await waitFor(
+      () => toggle().getAttribute('aria-pressed') === 'true',
+      'toggle did not flip to pressed',
+    );
+
+    await act(async () => {
+      toggle().click();
+    });
+    await waitFor(
+      () => useUiStore.getState().toasts.some((t) => t.message === 'Reopened “Toggle me”'),
+      'reopen toast did not appear',
+    );
+    expect((await itemRepo.get(item.id))!.status).toBe('todo');
+    expect(useUiStore.getState().undoStack).toHaveLength(2);
+    await unmount(mounted);
+  });
+});
+
+describe('ListView progress counts and hide completed (#171)', () => {
+  type Status = 'todo' | 'doing' | 'done' | 'cancelled';
+  async function seed(
+    title: string,
+    status: Status,
+    listId: string | null = null,
+    archived = false,
+  ) {
+    const item = createItem({ kind: 'task', title, status, listId });
+    await itemRepo.create(archived ? { ...item, archivedAt: Date.now() } : item);
+  }
+  function labelBox(host: HTMLElement, label: string): HTMLInputElement {
+    const box = Array.from(host.querySelectorAll('label'))
+      .find((el) => el.textContent?.trim() === label)
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(box).not.toBeNull();
+    return box!;
+  }
+  async function toggleLabel(host: HTMLElement, label: string): Promise<void> {
+    await act(async () => {
+      labelBox(host, label).click();
+    });
+  }
+  const sidebarButton = (host: HTMLElement, label: string) =>
+    Array.from(host.querySelectorAll('button')).find((b) =>
+      b.getAttribute('aria-label')?.startsWith(`${label}:`),
+    );
+  const rowsText = (host: HTMLElement) =>
+    bodyRows(host)
+      .map((r) => r.textContent ?? '')
+      .join(' ');
+
+  it('shows open/total per list with an aria-label spelling out both numbers', async () => {
+    await db.lists.add({
+      id: 'list-1',
+      name: 'Work',
+      kind: 'project',
+      color: 'accent',
+      icon: 'list',
+      order: 0,
+      archivedAt: null,
+      createdAt: 0,
+      updatedAt: 0,
+    });
+    await seed('Open work', 'todo', 'list-1');
+    await seed('Doing work', 'doing', 'list-1');
+    await seed('Done work', 'done', 'list-1');
+    await seed('Cancelled work', 'cancelled', 'list-1');
+    await seed('Archived open', 'todo', 'list-1', true);
+    await seed('Inbox open', 'todo');
+    const mounted = await mountList();
+    await waitForRow(mounted.host, 'Open work');
+    expect(sidebarButton(mounted.host, 'Work')?.getAttribute('aria-label')).toBe(
+      'Work: 2 open of 4 total',
+    );
+    expect(sidebarButton(mounted.host, 'Work')?.textContent).toContain('2/4');
+    expect(sidebarButton(mounted.host, 'All items')?.getAttribute('aria-label')).toBe(
+      'All items: 3 open of 5 total',
+    );
+    expect(sidebarButton(mounted.host, 'Inbox')?.getAttribute('aria-label')).toBe(
+      'Inbox: 1 open of 1 total',
+    );
+    await unmount(mounted);
+  });
+
+  it('hides done+cancelled in main view only and bulk bar counts visible rows only', async () => {
+    await seed('Open task', 'todo');
+    await seed('Doing task', 'doing');
+    await seed('Done task', 'done');
+    await seed('Cancelled task', 'cancelled');
+    const mounted = await mountList();
+    await waitForRow(mounted.host, 'Done task');
+    await act(async () => {
+      mounted.host.querySelector<HTMLInputElement>('input[aria-label="Select Done task"]')!.click();
+    });
+    await waitForText(mounted.host, '1 selected');
+    await toggleLabel(mounted.host, 'Hide completed');
+    await waitFor(
+      () =>
+        !rowsText(mounted.host).includes('Done task') &&
+        !rowsText(mounted.host).includes('Cancelled task'),
+      'completed rows did not hide',
+    );
+    expect(rowsText(mounted.host)).toContain('Open task');
+    expect(rowsText(mounted.host)).toContain('Doing task');
+    expect(mounted.host.textContent).not.toContain('1 selected');
+    expect(buttonByText(mounted.host, 'Complete')).toBeUndefined();
+    await toggleLabel(mounted.host, 'Hide completed');
+    await waitForRow(mounted.host, 'Done task');
+    await unmount(mounted);
+  });
+
+  it('leaves archived items unaffected by hide completed', async () => {
+    await seed('Archived done', 'done', null, true);
+    await seed('Archived cancelled', 'cancelled', null, true);
+    await seed('Archived open', 'todo', null, true);
+    const mounted = await mountList();
+    await toggleLabel(mounted.host, 'Hide completed');
+    await toggleLabel(mounted.host, 'Archived');
+    await waitForRow(mounted.host, 'Archived done');
+    await waitForRow(mounted.host, 'Archived cancelled');
+    expect(rowsText(mounted.host)).toContain('Archived open');
+    expect(labelBox(mounted.host, 'Hide completed').checked).toBe(true);
+    await unmount(mounted);
+  });
+
+  it('shows a distinct empty state with one-tap unhide when hiding empties the list', async () => {
+    await seed('Only done', 'done');
+    await seed('Only cancelled', 'cancelled');
+    const mounted = await mountList();
+    await waitForRow(mounted.host, 'Only done');
+    await toggleLabel(mounted.host, 'Hide completed');
+    await waitForText(mounted.host, 'All completed items hidden');
+    expect(mounted.host.textContent).not.toContain('No items yet');
+    expect(mounted.host.textContent).not.toContain('No items match');
+    await act(async () => {
+      buttonByText(mounted.host, 'Show completed')!.click();
+    });
+    await waitForRow(mounted.host, 'Only done');
+    expect(labelBox(mounted.host, 'Hide completed').checked).toBe(false);
+    await unmount(mounted);
+  });
+});
+
+describe('ListView archived browsing (#198)', () => {
+  async function toggleArchived(host: HTMLElement): Promise<void> {
+    const box = Array.from(host.querySelectorAll('label'))
+      .find((el) => el.textContent?.trim() === 'Archived')
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(box).not.toBeNull();
+    await act(async () => {
+      box!.click();
+    });
+  }
+  async function seedArchived(title: string, archivedAt: number, start: string): Promise<void> {
+    await itemRepo.create({
+      ...createItem({ kind: 'task', title, start }),
+      archivedAt,
+    });
+  }
+  const rowWith = (host: HTMLElement, title: string) =>
+    bodyRows(host).find((r) => r.textContent?.includes(title));
+
+  it('shows Nothing archived with Show live items and a 0 count, not the Add-item trap', async () => {
+    const mounted = await mountList();
+    await waitForText(mounted.host, 'No items yet');
+    await toggleArchived(mounted.host);
+    await waitForText(mounted.host, 'Nothing archived');
+    expect(mounted.host.textContent).not.toContain('No items yet');
+    expect(buttonByText(mounted.host, 'Add item')).toBeUndefined();
+    expect(mounted.host.textContent).toContain('0 archived');
+    await act(async () => {
+      buttonByText(mounted.host, 'Show live items')!.click();
+    });
+    await waitForText(mounted.host, 'No items yet');
+    await unmount(mounted);
+  });
+
+  it('keeps No items match when another filter is active in archived view', async () => {
+    await seedArchived('Filtered archived', new Date(2026, 0, 15, 12).getTime(), '2026-01-01');
+    useUiStore.setState({
+      filters: { search: 'zzz-no-match', kinds: [], statuses: [], listId: null, tags: [] },
+    });
+    const mounted = await mountList();
+    await toggleArchived(mounted.host);
+    await waitForText(mounted.host, 'No items match');
+    expect(mounted.host.textContent).not.toContain('Nothing archived');
+    await unmount(mounted);
+  });
+
+  it('shows the archived count and Archived <date> rows, sortable by archivedAt', async () => {
+    await seedArchived('Older archived', new Date(2026, 0, 15, 12).getTime(), '2026-12-01');
+    await seedArchived('Newer archived', new Date(2026, 5, 20, 12).getTime(), '2026-01-01');
+    const mounted = await mountList();
+    await waitForText(mounted.host, '2 archived');
+    await toggleArchived(mounted.host);
+    await waitForRow(mounted.host, 'Older archived');
+    expect(rowWith(mounted.host, 'Older archived')!.textContent).toContain('Archived 2026-01-15');
+    expect(rowWith(mounted.host, 'Older archived')!.textContent).not.toContain('2026-12-01');
+    expect(rowWith(mounted.host, 'Newer archived')!.textContent).toContain('Archived 2026-06-20');
+    const titles = () =>
+      bodyRows(mounted.host).map((r) => (r.textContent?.includes('Older') ? 'Older' : 'Newer'));
+    expect(titles()[0]).toBe('Newer');
+    await act(async () => {
+      sortButton(mounted.host, 'Archived').click();
+    });
+    expect(sortState(mounted.host, 'Archived')).toBe('ascending');
+    expect(titles()[0]).toBe('Older');
+    await act(async () => {
+      sortButton(mounted.host, 'Archived').click();
+    });
+    expect(sortState(mounted.host, 'Archived')).toBe('descending');
+    expect(titles()[0]).toBe('Newer');
+    await unmount(mounted);
+  });
+
+  it('restores a single archived row via its per-row Restore button only', async () => {
+    await seedArchived('Restore me row', new Date(2026, 0, 15, 12).getTime(), '2026-01-01');
+    await seedArchived('Keep archived', new Date(2026, 0, 16, 12).getTime(), '2026-01-02');
+    const mounted = await mountList();
+    await waitForText(mounted.host, '2 archived');
+    expect(mounted.host.querySelector('button[aria-label="Restore Restore me row"]')).toBeNull();
+    await toggleArchived(mounted.host);
+    await waitForRow(mounted.host, 'Restore me row');
+    const restore = mounted.host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Restore Restore me row"]',
+    );
+    expect(restore).not.toBeNull();
+    await act(async () => {
+      restore!.click();
+    });
+    await waitFor(
+      () => !bodyRows(mounted.host).some((r) => r.textContent?.includes('Restore me row')),
+      'per-row restored row did not leave archived view',
+    );
+    const stored = await itemRepo.all();
+    expect(stored.find((i) => i.title === 'Restore me row')?.archivedAt).toBeNull();
+    expect(stored.find((i) => i.title === 'Keep archived')?.archivedAt).not.toBeNull();
+    await unmount(mounted);
+  });
+});

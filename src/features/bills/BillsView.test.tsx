@@ -7,6 +7,7 @@ import { db } from '@/db/schema';
 import { itemRepo } from '@/db/repository';
 import { createItem } from '@/domain/itemFactory';
 import { addDays, formatISODate, todayKey } from '@/lib/date';
+import { formatMoney } from '@/lib/money';
 import { useUiStore } from '@/store/useUiStore';
 
 interface Mounted {
@@ -67,7 +68,13 @@ function statText(host: HTMLElement, label: string): string | undefined {
   return card?.textContent.replace(label, '').trim();
 }
 
-async function seedBill(title: string, start: string, amount = 100, paid = false): Promise<void> {
+async function seedBill(
+  title: string,
+  start: string,
+  amount = 100,
+  paid = false,
+  currency = 'USD',
+): Promise<void> {
   await itemRepo.create(
     createItem({
       kind: 'bill',
@@ -75,6 +82,7 @@ async function seedBill(title: string, start: string, amount = 100, paid = false
       start,
       data: {
         amount,
+        currency,
         payee: title,
         payments: paid ? { [start]: { paidAt: Date.now(), amount } } : {},
       },
@@ -143,7 +151,10 @@ describe('BillsView overdue section (#118)', () => {
     await seedBill('InMonthBill', dueKey);
     const mounted = await mountBills();
 
-    await waitFor(() => statText(mounted.host, 'Remaining') === '100', 'Remaining 100');
+    await waitFor(
+      () => statText(mounted.host, 'Remaining') === formatMoney(100, 'USD'),
+      'Remaining formatted 100 USD',
+    );
     const paySectionTitle = onFirst ? 'Upcoming (60 days)' : 'Overdue';
     await waitFor(
       () =>
@@ -159,7 +170,9 @@ describe('BillsView overdue section (#118)', () => {
     });
 
     await waitFor(
-      () => statText(mounted.host, 'Paid') === '100' && statText(mounted.host, 'Remaining') === '0',
+      () =>
+        statText(mounted.host, 'Paid') === formatMoney(100, 'USD') &&
+        statText(mounted.host, 'Remaining') === formatMoney(0, 'USD'),
       'Paid/Remaining after paying overdue',
     );
     await waitFor(() => section(mounted.host, 'Overdue') === undefined, 'Overdue cleared');
@@ -176,8 +189,8 @@ describe('BillsView overdue section (#118)', () => {
       () => section(mounted.host, 'Overdue')?.textContent.includes('PrevMonthBill') ?? false,
       'cross-month overdue row',
     );
-    expect(statText(mounted.host, 'This month')).toBe('0');
-    expect(statText(mounted.host, 'Remaining')).toBe('0');
+    expect(statText(mounted.host, 'This month')).toBe('—');
+    expect(statText(mounted.host, 'Remaining')).toBe('—');
     await unmount(mounted);
   });
 
@@ -224,5 +237,30 @@ describe('BillsView overdue section (#118)', () => {
     await waitFor(() => empty.host.textContent?.includes('No bills yet') ?? false, 'empty state');
     expect(section(empty.host, 'Overdue')).toBeUndefined();
     await unmount(empty);
+  });
+});
+
+describe('BillsView per-currency totals (#152)', () => {
+  it('renders formatted per-currency lines and never sums across currencies', async () => {
+    await seedBill('UsdBill', todayKey(), 100, true, 'USD');
+    await seedBill('EurBill', todayKey(), 50, false, 'EUR');
+    await seedBill('JpyBill', todayKey(), 1000, false, 'JPY');
+    const mounted = await mountBills();
+
+    await waitFor(
+      () => statText(mounted.host, 'This month')?.includes(formatMoney(1000, 'JPY')) ?? false,
+      'mixed-currency totals',
+    );
+    const thisMonth = statText(mounted.host, 'This month') ?? '';
+    expect(thisMonth).toContain(formatMoney(100, 'USD'));
+    expect(thisMonth).toContain(formatMoney(50, 'EUR'));
+    expect(thisMonth).toContain(formatMoney(1000, 'JPY'));
+    expect(thisMonth).not.toContain(formatMoney(1150, 'USD'));
+    expect(statText(mounted.host, 'Paid')).toContain(formatMoney(100, 'USD'));
+    expect(statText(mounted.host, 'Paid')).toContain(formatMoney(0, 'EUR'));
+    expect(statText(mounted.host, 'Remaining')).toContain(formatMoney(0, 'USD'));
+    expect(statText(mounted.host, 'Remaining')).toContain(formatMoney(50, 'EUR'));
+    expect(statText(mounted.host, 'Remaining')).toContain(formatMoney(1000, 'JPY'));
+    await unmount(mounted);
   });
 });

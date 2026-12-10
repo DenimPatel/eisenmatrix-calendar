@@ -4,6 +4,7 @@ import { itemRepo, reminderLogRepo, type ItemPatch } from '@/db/repository';
 import { useUiStore } from '@/store/useUiStore';
 import { createItem, normalizeItem } from './itemFactory';
 import {
+  addShoppingItem,
   adjustNumericGoalCurrent,
   archiveItems,
   completeItems,
@@ -21,6 +22,7 @@ import {
   todayOccKey,
   toggleDone,
   toggleHabitOccurrence,
+  toggleHabitOccurrenceOn,
   updateOccurrence,
   updateRecurring,
 } from './itemActions';
@@ -36,6 +38,7 @@ import {
   type Occurrence,
   type RecurrenceRule,
   type Reminder,
+  type ShoppingItem,
   type TaskItem,
 } from '@/types';
 
@@ -663,6 +666,24 @@ describe('toggleDone (plain item)', () => {
     expect(await useUiStore.getState().undo()).toBe(true);
     expect(await itemRepo.get(item.id)).toEqual(before);
   });
+
+  it('shows an Undo toast on complete and uncomplete without double-pushing undo', async () => {
+    const item = createItem({ kind: 'task', title: 'Toast task' });
+    await itemRepo.create(item);
+    await toggleDone((await itemRepo.get(item.id))!);
+    expect(useUiStore.getState().undoStack).toHaveLength(1);
+    expect(useUiStore.getState().toasts.map((t) => [t.message, t.actionLabel])).toEqual([
+      ['Completed “Toast task”', 'Undo'],
+    ]);
+
+    await toggleDone((await itemRepo.get(item.id))!);
+    expect(useUiStore.getState().undoStack).toHaveLength(2);
+    const toast = useUiStore.getState().toasts.at(-1)!;
+    expect([toast.message, toast.actionLabel]).toEqual(['Reopened “Toast task”', 'Undo']);
+
+    await toast.onAction?.();
+    expect((await itemRepo.get(item.id))!.status).toBe('done');
+  });
 });
 
 describe('toggleDone (occurrence)', () => {
@@ -685,6 +706,15 @@ describe('toggleDone (occurrence)', () => {
 
     expect(await useUiStore.getState().undo()).toBe(true);
     expect(await itemRepo.get('s')).toEqual(before);
+  });
+
+  it('shows an Undo toast when an occurrence is completed', async () => {
+    await itemRepo.create(weeklyTask('s2'));
+    await toggleDone((await itemRepo.get('s2'))!, OCC);
+    expect(useUiStore.getState().undoStack).toHaveLength(1);
+    expect(useUiStore.getState().toasts.map((t) => [t.message, t.actionLabel])).toEqual([
+      ['Completed “Standup”', 'Undo'],
+    ]);
   });
 });
 
@@ -822,6 +852,70 @@ describe('toggleHabitOccurrence', () => {
       expect(after.occurrences['2026-07-20']).toMatchObject({ status: 'done' });
       expect(after.data.streak.current).toBe(1);
       expect(habitStreak(after).current).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('toggleHabitOccurrenceOn (backfill)', () => {
+  it('backfills a missed scheduled day within 7 days, updates streak, re-toggle undoes only that day', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-07-22T12:00:00'));
+      await itemRepo.create({
+        ...habit('bf', '2026-07-20'),
+        occurrences: { '2026-07-20': { status: 'done', completedAt: 1 } },
+      });
+      await toggleHabitOccurrenceOn(await storedHabit('bf'), '2026-07-21');
+      let after = await storedHabit('bf');
+      expect(after.occurrences['2026-07-21']).toMatchObject({ status: 'done' });
+      expect(habitStreak(after).current).toBe(2);
+
+      await toggleHabitOccurrenceOn(after, '2026-07-21');
+      after = await storedHabit('bf');
+      expect(after.occurrences['2026-07-21']?.status).not.toBe('done');
+      expect(after.occurrences['2026-07-20']?.status).toBe('done');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('is inert for future, non-scheduled, and older-than-7-days keys', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-07-21T12:00:00'));
+      const item = habit('inert', '2026-07-13');
+      item.recurrence = { ...item.recurrence!, freq: 'weekly', byWeekday: [1] };
+      await itemRepo.create(item);
+      const before = await storedHabit('inert');
+      for (const key of ['2026-07-27', '2026-07-21', '2026-07-18', '2026-07-13']) {
+        await toggleHabitOccurrenceOn(before, key);
+      }
+      const after = await storedHabit('inert');
+      expect(after.occurrences).toEqual({});
+      expect(useUiStore.getState().undoStack).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('counts a backfilled day toward its own week period (weekly target)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-07-22T12:00:00'));
+      const item = habit('wk', '2026-07-06');
+      item.data.target = { count: 1, per: 'week' };
+      item.occurrences = {
+        '2026-07-06': { status: 'done', completedAt: 1 },
+        '2026-07-20': { status: 'done', completedAt: 1 },
+      };
+      await itemRepo.create(item);
+      // Sun 2026-07-19 fills the Jul 13 week, bridging Jul 6 and Jul 20 weeks.
+      await toggleHabitOccurrenceOn(await storedHabit('wk'), '2026-07-19');
+      const after = await storedHabit('wk');
+      expect(after.occurrences['2026-07-19']).toMatchObject({ status: 'done' });
+      expect(habitStreak(after).current).toBe(3);
     } finally {
       vi.useRealTimers();
     }
@@ -1635,5 +1729,57 @@ describe('updateOccurrence (non-recurring)', () => {
     const stored = (await itemRepo.get('nr-clear'))!;
     expect(stored.end).toBeNull();
     expect(stored.start).toBe('2026-07-20T09:00');
+  });
+});
+
+describe('addShoppingItem merge', () => {
+  const shop = (
+    title: string,
+    quantity = 1,
+    unit?: string,
+    purchased = false,
+    listId: string | null = 'l1',
+  ): ShoppingItem =>
+    createItem({
+      kind: 'shopping',
+      title,
+      listId,
+      data: { quantity, unit, purchased },
+    }) as ShoppingItem;
+  const shoppingRows = async () =>
+    (await itemRepo.all()).filter((i) => i.kind === 'shopping') as ShoppingItem[];
+
+  it('merges normalized title+unit on same list, adds qty, undo restores', async () => {
+    const seed = shop('Milk', 2, 'L');
+    await itemRepo.create(seed);
+    const res = await addShoppingItem(shop('  MILK ', 3, 'l'));
+    expect(res.merged).toBe(true);
+    const rows = await shoppingRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].id).toBe(seed.id);
+    expect(rows[0].data).toMatchObject({ quantity: 5, purchased: false });
+    const toast = useUiStore.getState().toasts.find((t) => t.actionLabel === 'Undo');
+    expect(toast).toBeDefined();
+    await toast!.onAction?.();
+    expect((await shoppingRows())[0].data.quantity).toBe(2);
+  });
+
+  it('unit mismatch and archived matches stay separate', async () => {
+    await itemRepo.create(shop('Milk', 2, 'l'));
+    expect((await addShoppingItem(shop('Milk', 500, 'ml'))).merged).toBe(false);
+    expect(await shoppingRows()).toHaveLength(2);
+    const archived = shop('Eggs', 1);
+    await itemRepo.create({ ...archived, archivedAt: Date.now() });
+    expect((await addShoppingItem(shop('Eggs', 1))).merged).toBe(false);
+    expect((await shoppingRows()).filter((i) => i.title === 'Eggs')).toHaveLength(2);
+  });
+
+  it('purchased match becomes add-again (unpurchase + qty add)', async () => {
+    await itemRepo.create(shop('Bread', 1, undefined, true));
+    const res = await addShoppingItem(shop('bread', 2, undefined, false));
+    expect(res.merged).toBe(true);
+    const rows = await shoppingRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].data).toMatchObject({ quantity: 3, purchased: false });
   });
 });

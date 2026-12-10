@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { SkipForward, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, SkipForward, Trash2, X } from 'lucide-react';
 import { Sheet } from '@/components/ui/Sheet';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
@@ -26,6 +26,7 @@ import { createItem } from '@/domain/itemFactory';
 import {
   createItemsPersisted,
   deleteItem,
+  patchItem,
   saveItem,
   skipOccurrence,
   toggleDone,
@@ -151,6 +152,7 @@ function SeriesOnlyGroup({
 
 export function ItemEditorSheet() {
   const editor = useUiStore((s) => s.editor);
+  const openEditor = useUiStore((s) => s.openEditor);
   const closeEditor = useUiStore((s) => s.closeEditor);
   const pushToast = useUiStore((s) => s.pushToast);
   const lists = useLists();
@@ -164,9 +166,27 @@ export function ItemEditorSheet() {
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<ItemFieldErrors>({});
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [childOrder, setChildOrder] = useState<string[] | null>(null);
+  const [pendingChild, setPendingChild] = useState<Item | null>(null);
   const discardReturnRef = useRef<HTMLElement | null>(null);
   const keepEditingRef = useRef<HTMLButtonElement>(null);
   const children = useChildren(draft?.id ?? null);
+  // `order` decides subtask order; a pending reorder lives in `childOrder` until Save.
+  const sortedChildren = children
+    .map((child, index) => ({ child, index }))
+    .sort(
+      (a, b) =>
+        a.child.order - b.child.order || a.child.createdAt - b.child.createdAt || a.index - b.index,
+    )
+    .map(({ child }) => child);
+  const displayedChildren = childOrder
+    ? [
+        ...childOrder
+          .map((id) => children.find((c) => c.id === id))
+          .filter((c): c is Item => Boolean(c)),
+        ...sortedChildren.filter((c) => !childOrder.includes(c.id)),
+      ]
+    : sortedChildren;
   const titleRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -180,6 +200,8 @@ export function ItemEditorSheet() {
       setConfirmDiscard(false);
       setFieldErrors({});
       setSaveError(null);
+      setChildOrder(null);
+      setPendingChild(null);
     } else {
       setDraft(null);
       setSeed(null);
@@ -223,9 +245,13 @@ export function ItemEditorSheet() {
     seed && scope === 'all' && editor.item
       ? { ...seed, start: editor.item.start, end: editor.item.end, allDay: editor.item.allDay }
       : seed;
+  const childOrderDirty =
+    displayedChildren.map((c) => c.id).join() !== sortedChildren.map((c) => c.id).join();
   const isDirty =
     !!dirtyBaseline &&
-    (JSON.stringify(draft) !== JSON.stringify(dirtyBaseline) || tagInput.trim() !== '');
+    (JSON.stringify(draft) !== JSON.stringify(dirtyBaseline) ||
+      tagInput.trim() !== '' ||
+      childOrderDirty);
 
   const requestClose = () => {
     if (confirmDiscard) return;
@@ -245,14 +271,18 @@ export function ItemEditorSheet() {
 
   const keepEditing = () => {
     setConfirmDiscard(false);
+    setPendingChild(null);
     const target = discardReturnRef.current;
     if (target && document.contains(target)) target.focus();
     else titleRef.current?.focus();
   };
 
   const discardChanges = () => {
+    const child = pendingChild;
     setConfirmDiscard(false);
-    closeEditor();
+    setPendingChild(null);
+    if (child) openEditor(child);
+    else closeEditor();
   };
 
   const changeScope = (next: 'occurrence' | 'future' | 'all') => {
@@ -345,6 +375,16 @@ export function ItemEditorSheet() {
     } else {
       await saveItem(draft);
     }
+    if (!occurrenceScoped) {
+      for (const [index, child] of displayedChildren.entries()) {
+        if (child.order !== index)
+          await patchItem(
+            child.id,
+            { order: index },
+            { silent: true, trackHistory: false, trackUndo: false },
+          );
+      }
+    }
     closeEditor();
   };
 
@@ -370,6 +410,67 @@ export function ItemEditorSheet() {
     const entry: ChecklistEntry = { id: newId(), text: text.trim(), done: false };
     update({ checklist: [...draft.checklist, entry] });
   };
+
+  const swapped = <T,>(list: T[], index: number, dir: -1 | 1): T[] => {
+    const next = [...list];
+    const target = index + dir;
+    if (target < 0 || target >= next.length) return list;
+    [next[index], next[target]] = [next[target], next[index]];
+    return next;
+  };
+
+  const moveChecklistEntry = (index: number, dir: -1 | 1) => {
+    if (occurrenceScoped) return;
+    update({ checklist: swapped(draft.checklist, index, dir) });
+  };
+
+  const moveChild = (index: number, dir: -1 | 1) => {
+    if (occurrenceScoped) return;
+    setChildOrder(swapped(displayedChildren, index, dir).map((c) => c.id));
+  };
+
+  const openChild = (child: Item) => {
+    if (occurrenceScoped) return;
+    if (!isDirty) {
+      openEditor(child);
+      return;
+    }
+    const active = document.activeElement;
+    discardReturnRef.current =
+      active instanceof HTMLElement && active.closest('[role="dialog"]') ? active : null;
+    setPendingChild(child);
+    setConfirmDiscard(true);
+  };
+
+  const reorderButtons = (
+    label: string,
+    index: number,
+    count: number,
+    onMove: (index: number, dir: -1 | 1) => void,
+  ) => (
+    <>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="h-11 w-11 shrink-0"
+        disabled={index === 0}
+        aria-label={`Move ${label} up`}
+        onClick={() => onMove(index, -1)}
+      >
+        <ArrowUp size={14} />
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="h-11 w-11 shrink-0"
+        disabled={index === count - 1}
+        aria-label={`Move ${label} down`}
+        onClick={() => onMove(index, 1)}
+      >
+        <ArrowDown size={14} />
+      </Button>
+    </>
+  );
 
   const addChild = async (title: string) => {
     if (occurrenceScoped || !title.trim()) return;
@@ -636,7 +737,7 @@ export function ItemEditorSheet() {
                     {draft.kind === 'goal' ? 'Milestones' : 'Subtasks'}
                     {occurrenceScoped ? ` · ${SERIES_ONLY_HINT}` : ''}
                   </span>
-                  {children.map((child) => (
+                  {displayedChildren.map((child, index) => (
                     <div
                       key={child.id}
                       className="flex items-center gap-2 rounded-lg border border-border p-2"
@@ -646,14 +747,17 @@ export function ItemEditorSheet() {
                         onChange={() => void toggleDone(child)}
                         aria-label={child.title}
                       />
-                      <span
+                      <button
+                        type="button"
+                        onClick={() => openChild(child)}
                         className={cn(
-                          'flex-1 text-sm',
+                          'min-w-0 flex-1 truncate text-left text-sm hover:text-accent',
                           child.status === 'done' && 'text-muted line-through',
                         )}
                       >
                         {child.title}
-                      </span>
+                      </button>
+                      {reorderButtons(child.title, index, displayedChildren.length, moveChild)}
                     </div>
                   ))}
                   <input
@@ -682,16 +786,34 @@ export function ItemEditorSheet() {
                 <span className="text-xs font-medium text-muted">
                   Checklist {occurrenceScoped ? `· ${SERIES_ONLY_HINT}` : ''}
                 </span>
-                {draft.checklist.map((entry) => (
+                {draft.checklist.map((entry, index) => (
                   <div key={entry.id} className="flex items-center gap-2">
                     <Checkbox
                       checked={entry.done}
                       aria-label={entry.text}
                       onChange={() => toggleChecklist(entry.id)}
                     />
-                    <span className={cn('flex-1 text-sm', entry.done && 'text-muted line-through')}>
-                      {entry.text}
-                    </span>
+                    <input
+                      className={cn(
+                        'input min-w-0 flex-1',
+                        entry.done && 'text-muted line-through',
+                      )}
+                      value={entry.text}
+                      aria-label={`Edit checklist item: ${entry.text}`}
+                      onChange={(e) =>
+                        update({
+                          checklist: draft.checklist.map((c) =>
+                            c.id === entry.id ? { ...c, text: e.target.value } : c,
+                          ),
+                        })
+                      }
+                    />
+                    {reorderButtons(
+                      entry.text || 'checklist item',
+                      index,
+                      draft.checklist.length,
+                      moveChecklistEntry,
+                    )}
                     <Button
                       variant="ghost"
                       size="icon"

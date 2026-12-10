@@ -67,6 +67,23 @@ function buttonByText(host: HTMLElement, text: string): HTMLButtonElement | unde
   );
 }
 
+function buttonByLabel(host: HTMLElement, label: string): HTMLButtonElement | undefined {
+  return Array.from(host.querySelectorAll('button')).find(
+    (button) => button.getAttribute('aria-label') === label,
+  );
+}
+
+async function waitForStoredQuantity(id: string, qty: number): Promise<void> {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    const row = await itemRepo.get(id);
+    if (row?.kind === 'shopping' && row.data.quantity === qty) return;
+  }
+  throw new Error(`stored quantity for ${id} did not become ${qty}`);
+}
+
 function listFilter(host: HTMLElement): HTMLSelectElement {
   const select = Array.from(host.querySelectorAll('select')).find(
     (el) => el.getAttribute('aria-label') === 'Filter by list',
@@ -253,6 +270,151 @@ describe('ShoppingView clear purchased undo', () => {
     expect(useUiStore.getState().toasts).toEqual([]);
     expect((await itemRepo.all()).map((i) => i.title).sort()).toEqual(['Eggs']);
 
+    await unmount(mounted);
+  });
+});
+
+describe('ShoppingView inline add merge', () => {
+  it('merges a normalized duplicate inline add and shows Undo', async () => {
+    await db.lists.put({
+      id: 'l1',
+      name: 'Groceries',
+      kind: 'shopping',
+      color: 'accent',
+      icon: 'cart',
+      order: 0,
+      archivedAt: null,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+    await itemRepo.create(
+      createItem({
+        kind: 'shopping',
+        title: 'Milk',
+        listId: 'l1',
+        data: { quantity: 1, purchased: false },
+      }),
+    );
+    const mounted = await mountShopping();
+    await waitForText(mounted.host, 'Milk');
+    const input = mounted.host.querySelector(
+      'input[aria-label="Add shopping item"]',
+    ) as HTMLInputElement;
+    await typeInto(input, '  milk ');
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    await waitFor(
+      () => (mounted.host.textContent ?? '').includes('2'),
+      'merged quantity did not render',
+    );
+    const rows = (await itemRepo.all()).filter((i) => i.kind === 'shopping');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].kind === 'shopping' && rows[0].data.quantity).toBe(2);
+    expect(useUiStore.getState().toasts.some((t) => t.actionLabel === 'Undo')).toBe(true);
+    await unmount(mounted);
+  });
+});
+
+describe('ShoppingView inline quantity stepper', () => {
+  async function seedShopping(title: string, quantity: number) {
+    const item = createItem({
+      kind: 'shopping',
+      title,
+      data: { quantity, unit: 'L', purchased: false },
+    });
+    await itemRepo.create(item);
+    return item;
+  }
+
+  it('flanks qty+unit with 44px per-item labelled buttons; +/- change stored qty', async () => {
+    const yogurt = await seedShopping('Yogurt', 1);
+    const mounted = await mountShopping();
+    await waitForText(mounted.host, 'Yogurt');
+    const dec = buttonByLabel(mounted.host, 'Decrease quantity of Yogurt by 1');
+    const inc = buttonByLabel(mounted.host, 'Increase quantity of Yogurt by 1');
+    expect(dec).toBeDefined();
+    expect(inc).toBeDefined();
+    for (const btn of [dec!, inc!]) {
+      expect(btn.className).toContain('h-11');
+      expect(btn.className).toContain('w-11');
+    }
+    await act(async () => {
+      inc!.click();
+    });
+    await waitForStoredQuantity(yogurt.id, 2);
+    await act(async () => {
+      dec!.click();
+    });
+    await waitForStoredQuantity(yogurt.id, 1);
+    await unmount(mounted);
+  });
+
+  it('rapid taps accumulate from the stored row and clamp at 0', async () => {
+    const cheese = await seedShopping('Cheese', 1);
+    const mounted = await mountShopping();
+    await waitForText(mounted.host, 'Cheese');
+    const inc = buttonByLabel(mounted.host, 'Increase quantity of Cheese by 1')!;
+    const dec = buttonByLabel(mounted.host, 'Decrease quantity of Cheese by 1')!;
+    // Synchronous taps: both handlers fire before the stored row rerenders.
+    await act(async () => {
+      inc.click();
+      inc.click();
+    });
+    await waitForStoredQuantity(cheese.id, 3);
+    // Three stale-enabled taps from 1 would go negative without the clamp.
+    await act(async () => {
+      dec.click();
+      dec.click();
+      dec.click();
+    });
+    await waitForStoredQuantity(cheese.id, 0);
+    await unmount(mounted);
+  });
+});
+
+describe('ShoppingView purchase undo toast (#174)', () => {
+  it('shows Undo on purchase and unpurchase, and the toast restores the prior state', async () => {
+    const milk = createItem({
+      kind: 'shopping',
+      title: 'Milk',
+      data: { quantity: 1, purchased: false },
+    });
+    await itemRepo.create(milk);
+    const mounted = await mountShopping();
+    await waitForText(mounted.host, 'Milk');
+    const box = () =>
+      mounted.host.querySelector<HTMLInputElement>('input[aria-label="Mark Milk purchased"]')!;
+
+    await act(async () => {
+      box().click();
+    });
+    await waitFor(
+      () => useUiStore.getState().toasts.some((t) => t.message === 'Purchased “Milk”'),
+      'purchase toast did not appear',
+    );
+    const purchasedToast = useUiStore.getState().toasts.at(-1)!;
+    expect(purchasedToast.actionLabel).toBe('Undo');
+    expect(useUiStore.getState().undoStack).toHaveLength(1);
+    const stored = (await itemRepo.get(milk.id))!;
+    expect(stored.kind === 'shopping' && stored.data.purchased).toBe(true);
+
+    await act(async () => {
+      box().click();
+    });
+    await waitFor(
+      () => useUiStore.getState().toasts.some((t) => t.message === 'Unpurchased “Milk”'),
+      'unpurchase toast did not appear',
+    );
+    expect(useUiStore.getState().undoStack).toHaveLength(2);
+    const unpurchasedToast = useUiStore.getState().toasts.at(-1)!;
+    expect(unpurchasedToast.actionLabel).toBe('Undo');
+
+    await act(async () => {
+      await unpurchasedToast.onAction?.();
+    });
+    const restored = (await itemRepo.get(milk.id))!;
+    expect(restored.kind === 'shopping' && restored.data.purchased).toBe(true);
     await unmount(mounted);
   });
 });

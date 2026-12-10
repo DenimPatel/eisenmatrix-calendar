@@ -234,6 +234,19 @@ describe('goalProgress', () => {
     });
   });
 
+  it('excludes archived milestones from a checklist goal', () => {
+    const goal = makeGoal({ type: 'checklist' });
+    const archived = makeChild(goal, 'gone', 'status');
+    archived.archivedAt = Date.now();
+    const children = [makeChild(goal, 'a', 'status'), makeChild(goal, 'b'), archived];
+    expect(goalProgress(goal, children)).toEqual({
+      current: 1,
+      target: 2,
+      percent: 50,
+      label: '1/2',
+    });
+  });
+
   it('reports 0/1 when every checklist milestone is cancelled', () => {
     const goal = makeGoal({ type: 'checklist' });
     const stale = makeChild(goal, 'a', 'completedAt');

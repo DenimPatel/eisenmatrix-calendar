@@ -38,10 +38,15 @@ const picked = vi.hoisted(() => ({
   pickError: undefined as unknown,
 }));
 
+const downloads = vi.hoisted(() => ({ files: [] as string[] }));
+
 vi.mock('@/lib/backup', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/backup')>();
   return {
     ...actual,
+    downloadFile: (filename: string) => {
+      downloads.files.push(filename);
+    },
     pickFile: async () => {
       picked.pickCalls += 1;
       if (picked.pickThrows) throw picked.pickError;
@@ -145,6 +150,7 @@ function tones(): string[] {
 
 beforeEach(async () => {
   await db.items.clear();
+  downloads.files.length = 0;
   picked.file = new File([VALID_CSV], 'items.csv', { type: 'text/csv' });
   picked.readCalls = 0;
   picked.readText = null;
@@ -1110,5 +1116,106 @@ describe('SettingsView default view control', () => {
 
     expect(defaultViewSelect(mounted.host).value).toBe('calendar');
     await unmount(mounted);
+  });
+});
+
+describe('SettingsView last backup nudge', () => {
+  const DAY = 86_400_000;
+  const byLabel = (host: HTMLElement, label: string) =>
+    host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  async function clickButton(host: HTMLElement, button: HTMLButtonElement): Promise<void> {
+    expect(button).not.toBeNull();
+    await act(async () => button.click());
+    await drain();
+  }
+  async function stored(): Promise<AppSettings> {
+    return settingsRepo.get<AppSettings>('app', DEFAULT_SETTINGS);
+  }
+  beforeEach(async () => {
+    await db.settings.clear();
+    await db.backups.clear();
+  });
+
+  it('shows no-file-backup-yet and the nudge when never exported', async () => {
+    const mounted = await mountSettings();
+    await drain();
+    expect(mounted.host.textContent).toContain('No file backup yet');
+    expect(byLabel(mounted.host, 'Export backup now')).not.toBeNull();
+    expect(byLabel(mounted.host, 'Dismiss backup reminder')).not.toBeNull();
+    await unmount(mounted);
+  });
+
+  it.each([
+    ['Export JSON', 'json'],
+    ['Export CSV', 'csv'],
+    ['Export ICS', 'ics'],
+  ])('%s download records lastExportAt and the header shows it', async (label, ext) => {
+    const mounted = await mountSettings();
+    await drain();
+    const button = Array.from(mounted.host.querySelectorAll('button')).find(
+      (el) => el.textContent?.trim() === label,
+    )!;
+    const before = Date.now();
+    await clickButton(mounted.host, button);
+    await vi.waitFor(async () =>
+      expect((await stored()).lastExportAt).toBeGreaterThanOrEqual(before),
+    );
+    await vi.waitFor(() => expect(mounted.host.textContent).toContain('Last backup'));
+    expect(downloads.files).toHaveLength(1);
+    expect(downloads.files[0]).toContain(`.${ext}`);
+    expect(byLabel(mounted.host, 'Dismiss backup reminder')).toBeNull();
+    await unmount(mounted);
+  });
+
+  it('counts the newest snapshot as the last backup', async () => {
+    await backupRepo.add('manual', '{}', Date.now());
+    const mounted = await mountSettings();
+    await drain();
+    expect(mounted.host.textContent).toContain('Last backup');
+    expect(mounted.host.textContent).not.toContain('No file backup yet');
+    expect(byLabel(mounted.host, 'Dismiss backup reminder')).toBeNull();
+    await unmount(mounted);
+  });
+
+  it('shows the hint when stale over 30 days and its Export action records a fresh export', async () => {
+    const stale = Date.now() - 40 * DAY;
+    await settingsRepo.set('app', { ...DEFAULT_SETTINGS, lastExportAt: stale });
+    const mounted = await mountSettings();
+    await drain();
+    expect(mounted.host.textContent).toContain('over 30 days ago');
+    await clickButton(mounted.host, byLabel(mounted.host, 'Export backup now')!);
+    await vi.waitFor(async () => expect((await stored()).lastExportAt).toBeGreaterThan(stale));
+    expect(byLabel(mounted.host, 'Dismiss backup reminder')).toBeNull();
+    await unmount(mounted);
+  });
+
+  it('dismiss hides the hint, persists across remount, and a later backup episode re-nudges', async () => {
+    const stale = Date.now() - 40 * DAY;
+    await settingsRepo.set('app', { ...DEFAULT_SETTINGS, lastExportAt: stale });
+    const mounted = await mountSettings();
+    await drain();
+    await clickButton(mounted.host, byLabel(mounted.host, 'Dismiss backup reminder')!);
+    await vi.waitFor(async () =>
+      expect((await stored()).backupNudgeDismissedAt).toBeGreaterThanOrEqual(stale),
+    );
+    expect((await stored()).backupNudgeDismissedAt).not.toBeNull();
+    expect(byLabel(mounted.host, 'Dismiss backup reminder')).toBeNull();
+    await unmount(mounted);
+
+    const remounted = await mountSettings();
+    await drain();
+    expect(byLabel(remounted.host, 'Dismiss backup reminder')).toBeNull();
+    await unmount(remounted);
+
+    // Dismissal predates this backup episode, so the next stale backup nudges again.
+    await settingsRepo.set('app', {
+      ...DEFAULT_SETTINGS,
+      lastExportAt: stale,
+      backupNudgeDismissedAt: stale - DAY,
+    });
+    const again = await mountSettings();
+    await drain();
+    expect(byLabel(again.host, 'Dismiss backup reminder')).not.toBeNull();
+    await unmount(again);
   });
 });

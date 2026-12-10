@@ -11,7 +11,7 @@ import {
   quickAddPreviewChips,
   quickAddToItem,
 } from '@/domain/quickadd';
-import { createItemPersisted } from '@/domain/itemActions';
+import { addShoppingItem, createItemPersisted } from '@/domain/itemActions';
 import { listRepo } from '@/db/repository';
 import { useLists } from '@/hooks/useData';
 import { ITEM_KIND_LABELS } from '@/lib/labels';
@@ -71,6 +71,7 @@ export function QuickAdd() {
     item.start = time ? `${dateKey}T${time}` : dateKey;
     item.dueAt = item.start;
 
+    let merged = false;
     try {
       if (parsed.listName) {
         const existing = lists.find((l) => l.name.toLowerCase() === parsed.listName!.toLowerCase());
@@ -92,7 +93,11 @@ export function QuickAdd() {
         }
       }
 
-      await createItemPersisted(item);
+      if (item.kind === 'shopping') {
+        merged = (await addShoppingItem(item)).merged;
+      } else {
+        await createItemPersisted(item);
+      }
     } catch (error) {
       pushToast({
         message: `Couldn’t add “${item.title}”: ${error instanceof Error ? error.message : String(error)}`,
@@ -100,7 +105,7 @@ export function QuickAdd() {
       });
       return;
     }
-    pushToast({ message: `Added “${item.title}”`, tone: 'success' });
+    if (!merged) pushToast({ message: `Added “${item.title}”`, tone: 'success' });
     reset();
     setOpen(false);
   };

@@ -26,6 +26,10 @@ export interface AppSettings {
   /** Local `YYYY-MM-DD` calendar anchor; `''` means today. Day mode ignores it on remount. */
   calendarAnchor: string;
   matrixHideDone: boolean;
+  /** Epoch ms of last JSON/CSV/ICS file export; `null` until first export. */
+  lastExportAt: number | null;
+  /** Epoch ms when the stale-backup nudge was dismissed for the current backup episode. */
+  backupNudgeDismissedAt: number | null;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -38,6 +42,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   calendarMode: 'month',
   calendarAnchor: '',
   matrixHideDone: true,
+  lastExportAt: null,
+  backupNudgeDismissedAt: null,
 };
 
 export interface SettingsKey {

@@ -1,6 +1,12 @@
 import { itemRepo, type ItemPatch } from '@/db/repository';
 import { newId } from '@/lib/id';
-import { formatISODate, parseLocalDate, startOfDay, endOfDay } from '@/lib/date';
+import {
+  calendarDaysBetween,
+  formatISODate,
+  parseLocalDate,
+  startOfDay,
+  endOfDay,
+} from '@/lib/date';
 import { useUiStore } from '@/store/useUiStore';
 import {
   expandOccurrences,
@@ -90,6 +96,59 @@ export async function createItemsPersisted(items: Item[], label?: string): Promi
   });
 }
 
+/**
+ * Add a shopping item, merging into an existing row when the conservative match holds:
+ * same list, normalized title (trim/collapse space/lowercase) and same unit
+ * (case-insensitive). Archived rows never match; a purchased match is unpurchased
+ * (add-again). Unit mismatch stays a separate row — no silent conversion.
+ */
+export async function addShoppingItem(item: Item): Promise<{ item: Item; merged: boolean }> {
+  if (item.kind !== 'shopping') {
+    await createItemPersisted(item);
+    return { item, merged: false };
+  }
+  const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
+  const unit = norm(item.data.unit ?? '');
+  const key = norm(item.title);
+  const candidates = await itemRepo.byKind('shopping');
+  const match = candidates.find(
+    (c) =>
+      c.kind === 'shopping' &&
+      !c.archivedAt &&
+      c.listId === item.listId &&
+      norm(c.title) === key &&
+      norm(c.data.unit ?? '') === unit,
+  );
+  if (!match) {
+    await createItemPersisted(item);
+    return { item, merged: false };
+  }
+  const addQty =
+    Number.isFinite(item.data.quantity) && item.data.quantity > 0 ? item.data.quantity : 1;
+  const result = await itemRepo.updateAtomic(match.id, (stored) => {
+    if (stored.kind !== 'shopping' || stored.archivedAt) return null;
+    if (
+      norm(stored.title) !== key ||
+      norm(stored.data.unit ?? '') !== unit ||
+      stored.listId !== item.listId
+    ) {
+      return null;
+    }
+    const baseQty = Number.isFinite(stored.data.quantity) ? stored.data.quantity : 1;
+    const data = { ...stored.data, quantity: baseQty + addQty, purchased: false };
+    return { data, history: appendHistory(stored, { data }) };
+  });
+  if (!result) {
+    await createItemPersisted(item);
+    return { item, merged: false };
+  }
+  const undoId = pushUndo(`Merge “${result.before.title}”`, async () => {
+    await itemRepo.create(result.before);
+  });
+  toastWithUndo(`Added ${addQty} more “${result.after.title}”`, undoId);
+  return { item: result.after, merged: true };
+}
+
 /** Persist an edited item, recording a history entry for each changed field. */
 export async function saveItem(item: Item, options?: { silent?: boolean }): Promise<Item> {
   const existing = await itemRepo.get(item.id);
@@ -124,7 +183,13 @@ export async function saveItem(item: Item, options?: { silent?: boolean }): Prom
 export async function patchItem(
   id: string,
   patch: ItemPatch,
-  options?: { silent?: boolean; undoLabel?: string; trackHistory?: boolean; trackUndo?: boolean },
+  options?: {
+    silent?: boolean;
+    undoLabel?: string;
+    undoToast?: string;
+    trackHistory?: boolean;
+    trackUndo?: boolean;
+  },
 ): Promise<Item | undefined> {
   // The read, the history append, the merge and the write run in one transaction, so a concurrent
   // write to the same row cannot be dropped or leave this patch's history based on a stale row.
@@ -138,19 +203,21 @@ export async function patchItem(
     return next;
   });
   if (!result) return undefined;
+  let undoId: string | undefined;
   if (options?.trackUndo !== false) {
-    pushUndo(options?.undoLabel ?? `Change “${result.before.title}”`, async () => {
+    undoId = pushUndo(options?.undoLabel ?? `Change “${result.before.title}”`, async () => {
       await itemRepo.create(result.before);
     });
   }
-  if (!options?.silent) toast('Updated', 'success');
+  if (options?.undoToast && undoId) toastWithUndo(options.undoToast, undoId);
+  else if (!options?.silent) toast('Updated', 'success');
   return result.after;
 }
 
 async function patchItemAtomic(
   id: string,
   build: (existing: Item) => ItemPatch | null,
-  options?: { silent?: boolean; undoLabel?: string },
+  options?: { silent?: boolean; undoLabel?: string; undoToast?: string },
 ): Promise<Item | undefined> {
   const result = await itemRepo.updateAtomic(id, (existing) => {
     const patch = build(existing);
@@ -158,10 +225,11 @@ async function patchItemAtomic(
     return { ...patch, history: patch.history ?? appendHistory(existing, patch) };
   });
   if (!result) return undefined;
-  pushUndo(options?.undoLabel ?? `Change “${result.before.title}”`, async () => {
+  const undoId = pushUndo(options?.undoLabel ?? `Change “${result.before.title}”`, async () => {
     await itemRepo.create(result.before);
   });
-  if (!options?.silent) toast('Updated', 'success');
+  if (options?.undoToast) toastWithUndo(options.undoToast, undoId);
+  else if (!options?.silent) toast('Updated', 'success');
   return result.after;
 }
 
@@ -340,6 +408,12 @@ export async function setStatus(
   occKey?: string | null,
 ): Promise<void> {
   const timestamp = Date.now();
+  const undoToast =
+    status === 'done'
+      ? `Completed “${item.title || 'Untitled'}”`
+      : status === 'todo'
+        ? `Reopened “${item.title || 'Untitled'}”`
+        : undefined;
   if (occKey) {
     // One occurrence's status lives in `item.occurrences` — the map `toggleDone` writes — so
     // the card checkbox, `resolveOccurrenceStatus` and the stored state always agree. A habit's
@@ -359,7 +433,7 @@ export async function setStatus(
         if (derived) Object.assign(patch, derived);
         return patch;
       },
-      { silent: true },
+      { silent: true, undoToast },
     );
     return;
   }
@@ -373,7 +447,7 @@ export async function setStatus(
       if (derived) Object.assign(patch, derived);
       return patch;
     },
-    { silent: true },
+    { silent: true, undoToast },
   );
 }
 
@@ -396,6 +470,24 @@ export async function toggleDone(item: Item, occKey?: string | null): Promise<vo
 export async function toggleHabitOccurrence(habit: Item): Promise<void> {
   const stored = (await itemRepo.get(habit.id)) ?? habit;
   const occ = expandOccurrences(stored, startOfDay(new Date()), endOfDay(new Date()))[0];
+  if (!occ) return;
+  await toggleDone(stored, occ.occKey);
+}
+
+/**
+ * Toggle a habit occurrence on `occKey` for recent backfill only: the key must be a
+ * scheduled occurrence within the last 7 days (today included). Future, non-scheduled
+ * and older keys write nothing, preserving #120. The stored row is authoritative.
+ */
+export async function toggleHabitOccurrenceOn(habit: Item, occKey: string): Promise<void> {
+  const stored = (await itemRepo.get(habit.id)) ?? habit;
+  const day = parseLocalDate(occKey);
+  if (!day) return;
+  const diff = calendarDaysBetween(day, new Date());
+  if (diff < 0 || diff > 7) return;
+  const occ = expandOccurrences(stored, startOfDay(day), endOfDay(day)).find(
+    (o) => o.occKey === occKey,
+  );
   if (!occ) return;
   await toggleDone(stored, occ.occKey);
 }
@@ -430,6 +522,22 @@ export async function setNumericGoalCurrent(id: string, current: number) {
 
 export async function adjustNumericGoalCurrent(id: string, delta: number) {
   return Number.isFinite(delta) ? patchNumericGoal(id, (c) => Math.max(0, c + delta)) : undefined;
+}
+
+/** Adjust shopping quantity from the stored row (atomic, clamped ≥0), so rapid taps compose. */
+export async function adjustShoppingQuantity(id: string, delta: number) {
+  if (!Number.isFinite(delta) || delta === 0) return undefined;
+  return patchItemAtomic(
+    id,
+    (stored) => {
+      if (stored.kind !== 'shopping') return null;
+      const current = Number.isFinite(stored.data.quantity) ? stored.data.quantity : 1;
+      const quantity = Math.max(0, current + delta);
+      if (quantity === current) return null;
+      return { data: { ...stored.data, quantity }, history: stored.history.slice(-MAX_HISTORY) };
+    },
+    { silent: true },
+  );
 }
 
 export async function updateOccurrence(

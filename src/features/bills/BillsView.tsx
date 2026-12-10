@@ -6,7 +6,7 @@ import { useUiStore } from '@/store/useUiStore';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { sumRecordedPayments } from '@/domain/bills';
+import { sumBillsByCurrency } from '@/domain/bills';
 import { createItem } from '@/domain/itemFactory';
 import { patchItem } from '@/domain/itemActions';
 import { nextOccurrence } from '@/domain/recurrence';
@@ -19,6 +19,7 @@ import {
   startOfMonth,
 } from '@/lib/date';
 import { cn } from '@/lib/cn';
+import { formatMoney } from '@/lib/money';
 import { isKind } from '@/lib/itemValidation';
 import type { BillItem, Item, Occurrence } from '@/types';
 
@@ -36,6 +37,25 @@ async function markBillPaid(item: Item, occKey: string) {
 
 /** How far back the Bills Overdue section looks for unpaid occurrences. */
 const OVERDUE_LOOKBACK_DAYS = 366;
+
+function CurrencyTotals({
+  totals,
+  className,
+}: {
+  totals: ReadonlyMap<string, number>;
+  className: string;
+}) {
+  if (totals.size === 0) return <div className={cn('text-2xl font-bold', className)}>—</div>;
+  return (
+    <div className={cn('space-y-1', className)}>
+      {[...totals.entries()].map(([currency, total]) => (
+        <div key={currency} className="text-xl font-bold">
+          {formatMoney(total, currency)}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export function BillsView() {
   const items = useItems();
@@ -76,15 +96,11 @@ export function BillsView() {
   }
 
   const monthOccurrences = useOccurrences(bills, startOfMonth(now), endOfMonthDate(now));
-  const billOccurrences = useMemo(
-    () =>
-      monthOccurrences.filter((occ): occ is Occurrence & { item: BillItem } =>
-        isKind('bill')(occ.item),
-      ),
-    [monthOccurrences],
-  );
-  const monthlyTotal = billOccurrences.reduce((sum, occ) => sum + occ.item.data.amount, 0);
-  const monthlyPaid = sumRecordedPayments(monthOccurrences);
+  const {
+    due: monthlyByCurrency,
+    paid: monthlyPaidByCurrency,
+    remaining: monthlyRemainingByCurrency,
+  } = sumBillsByCurrency(monthOccurrences);
 
   const markPaid = (item: Item, occKey: string) => markBillPaid(item, occKey);
 
@@ -108,30 +124,15 @@ export function BillsView() {
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="card p-4">
           <div className="text-xs text-muted">This month</div>
-          <div className="text-2xl font-bold text-fg">
-            {monthlyTotal.toLocaleString(undefined, {
-              minimumFractionDigits: 0,
-              maximumFractionDigits: 2,
-            })}
-          </div>
+          <CurrencyTotals totals={monthlyByCurrency} className="text-fg" />
         </div>
         <div className="card p-4">
           <div className="text-xs text-muted">Paid</div>
-          <div className="text-2xl font-bold text-emerald-500">
-            {monthlyPaid.toLocaleString(undefined, {
-              minimumFractionDigits: 0,
-              maximumFractionDigits: 2,
-            })}
-          </div>
+          <CurrencyTotals totals={monthlyPaidByCurrency} className="text-emerald-500" />
         </div>
         <div className="card p-4">
           <div className="text-xs text-muted">Remaining</div>
-          <div className="text-2xl font-bold text-rose-500">
-            {(monthlyTotal - monthlyPaid).toLocaleString(undefined, {
-              minimumFractionDigits: 0,
-              maximumFractionDigits: 2,
-            })}
-          </div>
+          <CurrencyTotals totals={monthlyRemainingByCurrency} className="text-rose-500" />
         </div>
       </div>
 
@@ -174,7 +175,7 @@ export function BillsView() {
                       </div>
                     </button>
                     <span className="text-sm font-semibold text-fg">
-                      {occ.item.data.currency} {occ.item.data.amount}
+                      {formatMoney(occ.item.data.amount, occ.item.data.currency)}
                     </span>
                   </div>
                 ))}
@@ -229,7 +230,7 @@ export function BillsView() {
                         </div>
                       </button>
                       <span className="text-sm font-semibold text-fg">
-                        {bill.data.currency} {bill.data.amount}
+                        {formatMoney(bill.data.amount, bill.data.currency)}
                       </span>
                     </div>
                   );
@@ -269,7 +270,7 @@ export function BillsView() {
                     </div>
                     <div className="flex shrink-0 flex-col items-end gap-1">
                       <Badge tone="muted">
-                        {bill.data.currency} {bill.data.amount}
+                        {formatMoney(bill.data.amount, bill.data.currency)}
                       </Badge>
                       {info && (
                         <Badge tone={paid ? 'success' : 'warning'}>

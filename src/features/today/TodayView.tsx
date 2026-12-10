@@ -22,6 +22,7 @@ import { selectNextUp } from '@/domain/nextUp';
 import { parseLocalDate } from '@/lib/date';
 import { streakUnit } from '@/lib/labels';
 import { cn } from '@/lib/cn';
+import { formatMoney } from '@/lib/money';
 import { CheckCircle2, ChevronDown, Plus, Sparkles, TriangleAlert } from 'lucide-react';
 import type { BillItem, HabitItem, Item, Occurrence } from '@/types';
 
@@ -428,7 +429,7 @@ export function TodayView() {
                 >
                   <span className="truncate text-sm text-fg">{occ.title}</span>
                   <span className="shrink-0 text-xs text-muted">
-                    {occ.item.data.currency} {occ.item.data.amount}
+                    {formatMoney(occ.item.data.amount, occ.item.data.currency)}
                   </span>
                 </button>
               ))}
