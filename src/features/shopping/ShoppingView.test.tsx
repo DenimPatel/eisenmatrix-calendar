@@ -256,3 +256,45 @@ describe('ShoppingView clear purchased undo', () => {
     await unmount(mounted);
   });
 });
+
+describe('ShoppingView inline add merge', () => {
+  it('merges a normalized duplicate inline add and shows Undo', async () => {
+    await db.lists.put({
+      id: 'l1',
+      name: 'Groceries',
+      kind: 'shopping',
+      color: 'accent',
+      icon: 'cart',
+      order: 0,
+      archivedAt: null,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+    await itemRepo.create(
+      createItem({
+        kind: 'shopping',
+        title: 'Milk',
+        listId: 'l1',
+        data: { quantity: 1, purchased: false },
+      }),
+    );
+    const mounted = await mountShopping();
+    await waitForText(mounted.host, 'Milk');
+    const input = mounted.host.querySelector(
+      'input[aria-label="Add shopping item"]',
+    ) as HTMLInputElement;
+    await typeInto(input, '  milk ');
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    await waitFor(
+      () => (mounted.host.textContent ?? '').includes('2'),
+      'merged quantity did not render',
+    );
+    const rows = (await itemRepo.all()).filter((i) => i.kind === 'shopping');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].kind === 'shopping' && rows[0].data.quantity).toBe(2);
+    expect(useUiStore.getState().toasts.some((t) => t.actionLabel === 'Undo')).toBe(true);
+    await unmount(mounted);
+  });
+});

@@ -7,7 +7,7 @@ import { Dialog } from '@/components/ui/Dialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Checkbox, Field, Select } from '@/components/ui/Form';
 import { createItem } from '@/domain/itemFactory';
-import { createItemPersisted, deleteItems, patchItem } from '@/domain/itemActions';
+import { addShoppingItem, deleteItems, patchItem } from '@/domain/itemActions';
 import { listRepo } from '@/db/repository';
 import { newId } from '@/lib/id';
 import { cn } from '@/lib/cn';
@@ -66,7 +66,7 @@ export function ShoppingView() {
     if (!title) return;
     const listId =
       activeListId !== 'all' ? activeListId : (shoppingLists[0]?.id ?? (await ensureDefaultList()));
-    await createItemPersisted(createItem({ kind: 'shopping', title, listId }));
+    await addShoppingItem(createItem({ kind: 'shopping', title, listId }));
     setDraft('');
   };
 

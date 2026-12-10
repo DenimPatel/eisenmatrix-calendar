@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { QuickAdd } from './QuickAdd';
 import { db } from '@/db/schema';
 import { itemRepo, listRepo } from '@/db/repository';
+import { createItem } from '@/domain/itemFactory';
 import { useUiStore } from '@/store/useUiStore';
 
 declare global {
@@ -489,6 +490,39 @@ describe('QuickAdd', () => {
     );
     expect(await db.items.count()).toBe(0);
 
+    await mounted.unmount();
+  });
+
+  it('merges a duplicate shopping add via the shared helper', async () => {
+    await db.lists.put({
+      id: 'groceries-list',
+      name: 'Groceries',
+      kind: 'shopping',
+      color: 'accent',
+      icon: 'list',
+      order: 0,
+      archivedAt: null,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+    await db.items.put(
+      createItem({
+        kind: 'shopping',
+        title: 'Milk',
+        listId: 'groceries-list',
+        data: { quantity: 2, unit: 'l', purchased: false },
+      }),
+    );
+    useUiStore.setState({ quickAddOpen: true, toasts: [] });
+    const mounted = await mountQuickAdd();
+    await flushDb();
+    await typeQuickAdd(mounted.host, 'buy milk 2L #groceries');
+    await clickAdd(mounted.host);
+    const items = await db.items.toArray();
+    expect(items).toHaveLength(1);
+    if (items[0].kind !== 'shopping') throw new Error('expected shopping');
+    expect(items[0].data).toMatchObject({ quantity: 4, unit: 'l' });
+    expect(useUiStore.getState().toasts.some((t) => t.actionLabel === 'Undo')).toBe(true);
     await mounted.unmount();
   });
 });

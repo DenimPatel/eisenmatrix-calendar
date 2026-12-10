@@ -96,6 +96,59 @@ export async function createItemsPersisted(items: Item[], label?: string): Promi
   });
 }
 
+/**
+ * Add a shopping item, merging into an existing row when the conservative match holds:
+ * same list, normalized title (trim/collapse space/lowercase) and same unit
+ * (case-insensitive). Archived rows never match; a purchased match is unpurchased
+ * (add-again). Unit mismatch stays a separate row — no silent conversion.
+ */
+export async function addShoppingItem(item: Item): Promise<{ item: Item; merged: boolean }> {
+  if (item.kind !== 'shopping') {
+    await createItemPersisted(item);
+    return { item, merged: false };
+  }
+  const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
+  const unit = norm(item.data.unit ?? '');
+  const key = norm(item.title);
+  const candidates = await itemRepo.byKind('shopping');
+  const match = candidates.find(
+    (c) =>
+      c.kind === 'shopping' &&
+      !c.archivedAt &&
+      c.listId === item.listId &&
+      norm(c.title) === key &&
+      norm(c.data.unit ?? '') === unit,
+  );
+  if (!match) {
+    await createItemPersisted(item);
+    return { item, merged: false };
+  }
+  const addQty =
+    Number.isFinite(item.data.quantity) && item.data.quantity > 0 ? item.data.quantity : 1;
+  const result = await itemRepo.updateAtomic(match.id, (stored) => {
+    if (stored.kind !== 'shopping' || stored.archivedAt) return null;
+    if (
+      norm(stored.title) !== key ||
+      norm(stored.data.unit ?? '') !== unit ||
+      stored.listId !== item.listId
+    ) {
+      return null;
+    }
+    const baseQty = Number.isFinite(stored.data.quantity) ? stored.data.quantity : 1;
+    const data = { ...stored.data, quantity: baseQty + addQty, purchased: false };
+    return { data, history: appendHistory(stored, { data }) };
+  });
+  if (!result) {
+    await createItemPersisted(item);
+    return { item, merged: false };
+  }
+  const undoId = pushUndo(`Merge “${result.before.title}”`, async () => {
+    await itemRepo.create(result.before);
+  });
+  toastWithUndo(`Added ${addQty} more “${result.after.title}”`, undoId);
+  return { item: result.after, merged: true };
+}
+
 /** Persist an edited item, recording a history entry for each changed field. */
 export async function saveItem(item: Item, options?: { silent?: boolean }): Promise<Item> {
   const existing = await itemRepo.get(item.id);

@@ -4,6 +4,7 @@ import { itemRepo, reminderLogRepo, type ItemPatch } from '@/db/repository';
 import { useUiStore } from '@/store/useUiStore';
 import { createItem, normalizeItem } from './itemFactory';
 import {
+  addShoppingItem,
   adjustNumericGoalCurrent,
   archiveItems,
   completeItems,
@@ -37,6 +38,7 @@ import {
   type Occurrence,
   type RecurrenceRule,
   type Reminder,
+  type ShoppingItem,
   type TaskItem,
 } from '@/types';
 
@@ -1700,5 +1702,57 @@ describe('updateOccurrence (non-recurring)', () => {
     const stored = (await itemRepo.get('nr-clear'))!;
     expect(stored.end).toBeNull();
     expect(stored.start).toBe('2026-07-20T09:00');
+  });
+});
+
+describe('addShoppingItem merge', () => {
+  const shop = (
+    title: string,
+    quantity = 1,
+    unit?: string,
+    purchased = false,
+    listId: string | null = 'l1',
+  ): ShoppingItem =>
+    createItem({
+      kind: 'shopping',
+      title,
+      listId,
+      data: { quantity, unit, purchased },
+    }) as ShoppingItem;
+  const shoppingRows = async () =>
+    (await itemRepo.all()).filter((i) => i.kind === 'shopping') as ShoppingItem[];
+
+  it('merges normalized title+unit on same list, adds qty, undo restores', async () => {
+    const seed = shop('Milk', 2, 'L');
+    await itemRepo.create(seed);
+    const res = await addShoppingItem(shop('  MILK ', 3, 'l'));
+    expect(res.merged).toBe(true);
+    const rows = await shoppingRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].id).toBe(seed.id);
+    expect(rows[0].data).toMatchObject({ quantity: 5, purchased: false });
+    const toast = useUiStore.getState().toasts.find((t) => t.actionLabel === 'Undo');
+    expect(toast).toBeDefined();
+    await toast!.onAction?.();
+    expect((await shoppingRows())[0].data.quantity).toBe(2);
+  });
+
+  it('unit mismatch and archived matches stay separate', async () => {
+    await itemRepo.create(shop('Milk', 2, 'l'));
+    expect((await addShoppingItem(shop('Milk', 500, 'ml'))).merged).toBe(false);
+    expect(await shoppingRows()).toHaveLength(2);
+    const archived = shop('Eggs', 1);
+    await itemRepo.create({ ...archived, archivedAt: Date.now() });
+    expect((await addShoppingItem(shop('Eggs', 1))).merged).toBe(false);
+    expect((await shoppingRows()).filter((i) => i.title === 'Eggs')).toHaveLength(2);
+  });
+
+  it('purchased match becomes add-again (unpurchase + qty add)', async () => {
+    await itemRepo.create(shop('Bread', 1, undefined, true));
+    const res = await addShoppingItem(shop('bread', 2, undefined, false));
+    expect(res.merged).toBe(true);
+    const rows = await shoppingRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].data).toMatchObject({ quantity: 3, purchased: false });
   });
 });
