@@ -7,7 +7,7 @@ import { db } from '@/db/schema';
 import { itemRepo } from '@/db/repository';
 import { createItem } from '@/domain/itemFactory';
 import { recordBillPayment } from '@/domain/itemActions';
-import { addDays, formatISODate, todayKey } from '@/lib/date';
+import { addDays, formatDisplayDate, formatISODate, nextMonthRange, todayKey } from '@/lib/date';
 import { formatMoney } from '@/lib/money';
 import { useUiStore } from '@/store/useUiStore';
 
@@ -372,6 +372,32 @@ describe('BillsView empty-state action (#197)', () => {
     expect(editor.open).toBe(true);
     expect(editor.item?.kind).toBe('bill');
     expect(editor.item?.start).toBe(todayKey());
+    await unmount(mounted);
+  });
+});
+describe('BillsView forecast and grouped Upcoming (#158)', () => {
+  it('shows per-currency forecast cards and Today/This week/Later labels', async () => {
+    const nm = formatISODate(nextMonthRange(new Date()).start);
+    const d = (n: number) => formatDisplayDate(addDays(new Date(), n));
+    await seedBill('TodayBill', keyOffset(0), 100, false, 'USD');
+    await seedBill('WeekBill', keyOffset(1), 50, false, 'EUR');
+    await seedBill('LaterBill', keyOffset(20), 30, false, 'USD');
+    await seedBill('OldBill', keyOffset(-2), 40, false, 'EUR');
+    await seedBill('NextMonthBill', nm, 700, false, 'JPY');
+    const mounted = await mountBills();
+    await waitFor(
+      () => statText(mounted.host, 'Next 30 days')?.includes(formatMoney(130, 'USD')) ?? false,
+      'next-30 forecast',
+    );
+    expect(statText(mounted.host, 'Next 30 days')).toContain(formatMoney(50, 'EUR'));
+    expect(statText(mounted.host, 'Next month')).toContain(formatMoney(700, 'JPY'));
+    expect(statText(mounted.host, 'Overdue total')).toBe(formatMoney(40, 'EUR'));
+    const upcoming = section(mounted.host, 'Upcoming (60 days)')!;
+    const heads = [...upcoming.querySelectorAll('h3')].map((h) => h.textContent);
+    expect(heads).toEqual(['Today', 'This week', 'Later']);
+    expect(upcoming.textContent).toContain(`${d(0)} · Today`);
+    expect(upcoming.textContent).toContain(`${d(1)} · Tomorrow`);
+    expect(upcoming.textContent).not.toContain(keyOffset(1));
     await unmount(mounted);
   });
 });

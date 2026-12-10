@@ -6,15 +6,19 @@ import { useUiStore } from '@/store/useUiStore';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { sumBillsByCurrency } from '@/domain/bills';
+import { billForecastByCurrency, sumBillsByCurrency } from '@/domain/bills';
 import { createItem } from '@/domain/itemFactory';
 import { recordBillPayment, toggleBillPaid } from '@/domain/itemActions';
 import { nextOccurrence } from '@/domain/recurrence';
 import {
   addDays,
+  calendarDaysBetween,
   endOfDay,
   endOfMonthDate,
+  formatDisplayDate,
   formatISODate,
+  nextMonthRange,
+  relativeDayLabel,
   startOfDay,
   startOfMonth,
 } from '@/lib/date';
@@ -26,6 +30,10 @@ import type { BillItem, Occurrence } from '@/types';
 /** How far back the Bills Overdue section looks for unpaid occurrences. */
 const OVERDUE_LOOKBACK_DAYS = 366;
 
+function upcomingGroupLabel(date: Date, today: Date): 'Today' | 'This week' | 'Later' {
+  const days = calendarDaysBetween(today, date);
+  return days <= 0 ? 'Today' : days <= 6 ? 'This week' : 'Later';
+}
 function CurrencyTotals({
   totals,
   className,
@@ -108,7 +116,10 @@ export function BillsView() {
 
   const now = new Date();
   const todayStart = startOfDay(now);
-  const upcoming = useOccurrences(bills, todayStart, addDays(endOfDay(now), 60));
+  const upcomingEnd = new Date(
+    Math.max(addDays(endOfDay(now), 60).getTime(), nextMonthRange(now).end.getTime()),
+  );
+  const upcoming = useOccurrences(bills, todayStart, upcomingEnd);
 
   // Unpaid occurrences before today (a year back, so last month's bills are
   // findable here). The month totals below span only the current month, so
@@ -142,6 +153,17 @@ export function BillsView() {
     paid: monthlyPaidByCurrency,
     remaining: monthlyRemainingByCurrency,
   } = sumBillsByCurrency(monthOccurrences);
+
+  const forecast = billForecastByCurrency(upcoming, pastOccurrences, now);
+  const upcomingBills = upcoming.filter((occ): occ is Occurrence & { item: BillItem } =>
+    isKind('bill')(occ.item),
+  );
+  const upcomingGroups = (['Today', 'This week', 'Later'] as const)
+    .map((label) => ({
+      label,
+      occs: upcomingBills.filter((occ) => upcomingGroupLabel(occ.date, todayStart) === label),
+    }))
+    .filter((group) => group.occs.length > 0);
 
   const payingBill = bills.find((b) => paying && b.id === paying.id);
   const payEditor = payingBill && paying && (
@@ -199,6 +221,20 @@ export function BillsView() {
         />
       ) : (
         <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {(
+              [
+                ['Next 30 days', forecast.next30, 'text-fg'],
+                ['Next month', forecast.nextMonth, 'text-fg'],
+                ['Overdue total', forecast.overdue, 'text-rose-500'],
+              ] as const
+            ).map(([label, totals, className]) => (
+              <div key={label} className="card p-4">
+                <div className="text-xs text-muted">{label}</div>
+                <CurrencyTotals totals={totals} className={className} />
+              </div>
+            ))}
+          </div>
           {overdueBills.length > 0 && (
             <section className="card p-4">
               <h2 className="mb-3 text-sm font-semibold text-fg">Overdue</h2>
@@ -244,64 +280,73 @@ export function BillsView() {
           <section className="card p-4">
             <h2 className="mb-3 text-sm font-semibold text-fg">Upcoming (60 days)</h2>
             <div className="space-y-2">
-              {upcoming
-                .filter((occ): occ is Occurrence & { item: BillItem } => isKind('bill')(occ.item))
-                .map((occ) => {
-                  const bill = occ.item;
-                  const payment = bill.data.payments?.[occ.occKey];
-                  const paid = !!payment;
-                  return (
-                    <div
-                      key={`${bill.id}-${occ.occKey}`}
-                      className="flex items-center gap-3 rounded-lg border border-border px-3 py-2"
-                    >
-                      <button
-                        type="button"
-                        onClick={() =>
-                          paid
-                            ? void toggleBillPaid(bill, occ.occKey)
-                            : setPaying({ id: bill.id, occKey: occ.occKey, overdue: false })
-                        }
-                        aria-label={
-                          paid ? 'Mark unpaid' : bill.data.autopay ? 'Confirm autopay' : 'Mark paid'
-                        }
-                        aria-pressed={paid}
-                        className={cn(
-                          'flex h-7 w-7 items-center justify-center rounded-full border transition-colors',
-                          paid
-                            ? 'border-emerald-500 bg-emerald-500 text-white'
-                            : 'border-border text-muted hover:border-accent',
-                        )}
+              {upcomingGroups.map((group) => (
+                <div key={group.label} className="space-y-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
+                    {group.label}
+                  </h3>
+                  {group.occs.map((occ) => {
+                    const bill = occ.item;
+                    const payment = bill.data.payments?.[occ.occKey];
+                    const paid = !!payment;
+                    return (
+                      <div
+                        key={`${bill.id}-${occ.occKey}`}
+                        className="flex items-center gap-3 rounded-lg border border-border px-3 py-2"
                       >
-                        {paid && <CheckCircle2 size={14} />}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openEditor(bill, occ.occKey)}
-                        className="min-w-0 flex-1 text-left"
-                      >
-                        <div
+                        <button
+                          type="button"
+                          onClick={() =>
+                            paid
+                              ? void toggleBillPaid(bill, occ.occKey)
+                              : setPaying({ id: bill.id, occKey: occ.occKey, overdue: false })
+                          }
+                          aria-label={
+                            paid
+                              ? 'Mark unpaid'
+                              : bill.data.autopay
+                                ? 'Confirm autopay'
+                                : 'Mark paid'
+                          }
+                          aria-pressed={paid}
                           className={cn(
-                            'truncate text-sm font-medium text-fg',
-                            paid && 'text-muted line-through',
+                            'flex h-7 w-7 items-center justify-center rounded-full border transition-colors',
+                            paid
+                              ? 'border-emerald-500 bg-emerald-500 text-white'
+                              : 'border-border text-muted hover:border-accent',
                           )}
                         >
-                          {bill.title || bill.data.payee || 'Bill'}
-                        </div>
-                        <div className="text-xs text-muted">
-                          {occ.occKey}
-                          {bill.data.autopay ? ' · autopay' : ''}
-                          {bill.data.account ? ` · ${bill.data.account}` : ''}
-                        </div>
-                      </button>
-                      <span className="shrink-0 text-sm font-semibold text-fg">
-                        {paidText(bill, occ.occKey) ??
-                          formatMoney(bill.data.amount, bill.data.currency)}
-                      </span>
-                    </div>
-                  );
-                })}
-              {upcoming.length === 0 && (
+                          {paid && <CheckCircle2 size={14} />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditor(bill, occ.occKey)}
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <div
+                            className={cn(
+                              'truncate text-sm font-medium text-fg',
+                              paid && 'text-muted line-through',
+                            )}
+                          >
+                            {bill.title || bill.data.payee || 'Bill'}
+                          </div>
+                          <div className="text-xs text-muted">
+                            {formatDisplayDate(occ.date)} · {relativeDayLabel(occ.date, todayStart)}
+                            {bill.data.autopay ? ' · autopay' : ''}
+                            {bill.data.account ? ` · ${bill.data.account}` : ''}
+                          </div>
+                        </button>
+                        <span className="shrink-0 text-sm font-semibold text-fg">
+                          {paidText(bill, occ.occKey) ??
+                            formatMoney(bill.data.amount, bill.data.currency)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
+              {upcomingBills.length === 0 && (
                 <p className="text-sm text-muted">Nothing due in the next 60 days.</p>
               )}
             </div>
