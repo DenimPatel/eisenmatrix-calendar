@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { CheckCircle2, Plus, Receipt } from 'lucide-react';
 import { useItems } from '@/hooks/useData';
 import { useOccurrences } from '@/hooks/useOccurrences';
@@ -8,7 +8,7 @@ import { Badge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { sumBillsByCurrency } from '@/domain/bills';
 import { createItem } from '@/domain/itemFactory';
-import { patchItem } from '@/domain/itemActions';
+import { recordBillPayment, toggleBillPaid } from '@/domain/itemActions';
 import { nextOccurrence } from '@/domain/recurrence';
 import {
   addDays,
@@ -21,19 +21,7 @@ import {
 import { cn } from '@/lib/cn';
 import { formatMoney } from '@/lib/money';
 import { isKind } from '@/lib/itemValidation';
-import type { BillItem, Item, Occurrence } from '@/types';
-
-async function markBillPaid(item: Item, occKey: string) {
-  if (item.kind !== 'bill') return;
-  const payments = { ...item.data.payments };
-  if (payments[occKey]) delete payments[occKey];
-  else payments[occKey] = { paidAt: Date.now(), amount: item.data.amount };
-  await patchItem(
-    item.id,
-    { data: { ...item.data, payments } },
-    { silent: true, trackHistory: false },
-  );
-}
+import type { BillItem, Occurrence } from '@/types';
 
 /** How far back the Bills Overdue section looks for unpaid occurrences. */
 const OVERDUE_LOOKBACK_DAYS = 366;
@@ -57,8 +45,61 @@ function CurrencyTotals({
   );
 }
 
+/** `Paid X of Y` from the recorded amount, flagged when it falls short of expected. */
+function paidText(bill: BillItem, occKey: string): string | null {
+  const payment = bill.data.payments?.[occKey];
+  if (!payment) return null;
+  const fmt = (n: number) => formatMoney(n, bill.data.currency);
+  const label = `Paid ${fmt(payment.amount)} of ${fmt(bill.data.amount)}`;
+  return payment.amount < bill.data.amount ? `Partly paid: ${label}` : label;
+}
+
+/** Inline amount editor for one occurrence, prefilled with the expected amount. */
+function BillPaymentEditor({
+  bill,
+  occKey,
+  onClose,
+}: {
+  bill: BillItem;
+  occKey: string;
+  onClose: () => void;
+}) {
+  const [amount, setAmount] = useState(String(bill.data.amount));
+  const confirm = async () => {
+    if (await recordBillPayment(bill, occKey, Number(amount))) onClose();
+  };
+  return (
+    <form
+      className="flex flex-wrap items-center gap-2 px-3 py-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void confirm();
+      }}
+    >
+      <span className="text-sm font-medium text-fg">{bill.title || bill.data.payee || 'Bill'}</span>
+      <input
+        aria-label="Payment amount"
+        className="input h-8 w-28 text-sm"
+        type="number"
+        autoFocus
+        value={amount}
+        onChange={(e) => setAmount(e.target.value)}
+      />
+      <Button type="submit" variant="primary" size="sm">
+        {bill.data.autopay ? 'Confirm autopay' : 'Confirm payment'}
+      </Button>
+      <Button variant="ghost" size="sm" onClick={onClose}>
+        Cancel
+      </Button>
+    </form>
+  );
+}
+
 export function BillsView() {
   const items = useItems();
+  const [paying, setPaying] = useState<{ id: string; occKey: string; overdue: boolean } | null>(
+    null,
+  );
   const openEditor = useUiStore((s) => s.openEditor);
   const bills = useMemo(
     () => items.filter((i): i is BillItem => i.kind === 'bill' && !i.archivedAt),
@@ -102,7 +143,12 @@ export function BillsView() {
     remaining: monthlyRemainingByCurrency,
   } = sumBillsByCurrency(monthOccurrences);
 
-  const markPaid = (item: Item, occKey: string) => markBillPaid(item, occKey);
+  const payingBill = bills.find((b) => paying && b.id === paying.id);
+  const payEditor = payingBill && paying && (
+    <div key={`${payingBill.id}-${paying.occKey}`} className="mt-2 rounded-lg border border-border">
+      <BillPaymentEditor bill={payingBill} occKey={paying.occKey} onClose={() => setPaying(null)} />
+    </div>
+  );
 
   return (
     <div className="space-y-4">
@@ -155,8 +201,10 @@ export function BillsView() {
                   >
                     <button
                       type="button"
-                      onClick={() => void markPaid(occ.item, occ.occKey)}
-                      aria-label="Mark paid"
+                      onClick={() =>
+                        setPaying({ id: occ.item.id, occKey: occ.occKey, overdue: true })
+                      }
+                      aria-label={occ.item.data.autopay ? 'Confirm autopay' : 'Mark paid'}
                       aria-pressed={false}
                       className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border text-muted transition-colors hover:border-accent"
                     />
@@ -180,6 +228,7 @@ export function BillsView() {
                   </div>
                 ))}
               </div>
+              {paying?.overdue && payEditor}
             </section>
           )}
 
@@ -190,7 +239,8 @@ export function BillsView() {
                 .filter((occ): occ is Occurrence & { item: BillItem } => isKind('bill')(occ.item))
                 .map((occ) => {
                   const bill = occ.item;
-                  const paid = !!bill.data.payments?.[occ.occKey];
+                  const payment = bill.data.payments?.[occ.occKey];
+                  const paid = !!payment;
                   return (
                     <div
                       key={`${bill.id}-${occ.occKey}`}
@@ -198,8 +248,14 @@ export function BillsView() {
                     >
                       <button
                         type="button"
-                        onClick={() => void markPaid(bill, occ.occKey)}
-                        aria-label={paid ? 'Mark unpaid' : 'Mark paid'}
+                        onClick={() =>
+                          paid
+                            ? void toggleBillPaid(bill, occ.occKey)
+                            : setPaying({ id: bill.id, occKey: occ.occKey, overdue: false })
+                        }
+                        aria-label={
+                          paid ? 'Mark unpaid' : bill.data.autopay ? 'Confirm autopay' : 'Mark paid'
+                        }
                         aria-pressed={paid}
                         className={cn(
                           'flex h-7 w-7 items-center justify-center rounded-full border transition-colors',
@@ -229,8 +285,9 @@ export function BillsView() {
                           {bill.data.account ? ` · ${bill.data.account}` : ''}
                         </div>
                       </button>
-                      <span className="text-sm font-semibold text-fg">
-                        {formatMoney(bill.data.amount, bill.data.currency)}
+                      <span className="shrink-0 text-sm font-semibold text-fg">
+                        {paidText(bill, occ.occKey) ??
+                          formatMoney(bill.data.amount, bill.data.currency)}
                       </span>
                     </div>
                   );
@@ -239,6 +296,7 @@ export function BillsView() {
                 <p className="text-sm text-muted">Nothing due in the next 60 days.</p>
               )}
             </div>
+            {paying && !paying.overdue && payEditor}
           </section>
 
           <section className="card p-4">

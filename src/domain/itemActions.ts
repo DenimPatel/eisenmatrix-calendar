@@ -273,6 +273,45 @@ export async function restoreItem(item: Item): Promise<void> {
 }
 
 /**
+ * Record the actual amount paid for one bill occurrence (omitted `amount` clears it).
+ * Partial/above amounts persist; ≤0/NaN writes nothing. Returns whether a row was written.
+ */
+export async function recordBillPayment(
+  item: Item,
+  occKey: string,
+  amount?: number,
+): Promise<boolean> {
+  if (amount !== undefined && (!Number.isFinite(amount) || amount <= 0)) return false;
+  const result = await patchItemAtomic(
+    item.id,
+    (stored) => {
+      if (stored.kind !== 'bill') return null;
+      const payments = { ...stored.data.payments };
+      if (amount === undefined) {
+        if (!payments[occKey]) return null;
+        delete payments[occKey];
+      } else payments[occKey] = { paidAt: Date.now(), amount };
+      return {
+        data: { ...stored.data, payments },
+        history: stored.history.slice(-MAX_HISTORY),
+      };
+    },
+    { silent: true },
+  );
+  return result !== undefined;
+}
+
+/** Toggle an occurrence paid at the series amount, or clear its recorded payment. */
+export async function toggleBillPaid(item: Item, occKey: string): Promise<void> {
+  if (item.kind !== 'bill') return;
+  await recordBillPayment(
+    item,
+    occKey,
+    item.data.payments?.[occKey] ? undefined : item.data.amount,
+  );
+}
+
+/**
  * Apply one patch shape to many items under a single undo entry and one undo toast, so a
  * bulk action is one reversible step (one Ctrl+Z restores every row) instead of N entries
  * that evict each other from the capped undo stack. Each row is still written through
