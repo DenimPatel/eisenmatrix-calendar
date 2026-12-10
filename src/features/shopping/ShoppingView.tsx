@@ -8,12 +8,14 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { Checkbox, Field, Select } from '@/components/ui/Form';
 import { createItem } from '@/domain/itemFactory';
 import {
+  addShoppingBatch,
   addShoppingItem,
   adjustShoppingQuantity,
   createItemPersisted,
   deleteItems,
   patchItem,
 } from '@/domain/itemActions';
+import { parseShoppingLines } from '@/domain/quickadd';
 import { listRepo } from '@/db/repository';
 import { newId } from '@/lib/id';
 import { cn } from '@/lib/cn';
@@ -88,13 +90,37 @@ export function ShoppingView() {
   };
 
   const addItem = async () => {
-    const title = draft.trim();
-    if (!title) return;
+    const { items: parsedItems, failures } = parseShoppingLines(draft);
+    if (!parsedItems.length && !failures.length) return;
     const listId =
       activeListId !== 'all' ? activeListId : (shoppingLists[0]?.id ?? (await ensureDefaultList()));
-    await addShoppingItem(createItem({ kind: 'shopping', title, listId }));
+    if (failures.length) {
+      const detail = failures.map((f) => `Line ${f.line}: “${f.raw}”`).join(', ');
+      useUiStore
+        .getState()
+        .pushToast({ message: `Couldn’t add ${detail} — fix or remove it`, tone: 'error' });
+      return;
+    }
+    if (parsedItems.length === 1) {
+      const line = parsedItems[0];
+      await addShoppingItem(
+        createItem({
+          kind: 'shopping',
+          title: line.title,
+          listId,
+          tags: line.tags,
+          data: {
+            quantity: line.quantity,
+            ...(line.unit ? { unit: line.unit } : {}),
+            purchased: false,
+          },
+        }),
+      );
+    } else await addShoppingBatch(parsedItems, listId);
     setDraft('');
   };
+
+  const draftPreview = useMemo(() => parseShoppingLines(draft), [draft]);
 
   const ensureDefaultList = async (): Promise<string | null> => {
     const existing = shoppingLists[0];
@@ -224,18 +250,41 @@ export function ShoppingView() {
         )}
       </div>
 
-      <div className="card flex gap-2 p-3">
-        <input
-          className="input"
-          aria-label="Add shopping item"
-          placeholder="Add item and press Enter (e.g. milk 2L)"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && void addItem()}
-        />
-        <Button variant="primary" onClick={() => void addItem()}>
-          <Plus size={14} /> Add
-        </Button>
+      <div className="card space-y-2 p-3">
+        <div className="flex items-start gap-2">
+          <textarea
+            rows={3}
+            className="input flex-1 resize-y"
+            aria-label="Add shopping item"
+            placeholder="Add item and press Enter (e.g. milk 2L) — one item per line"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                void addItem();
+              }
+            }}
+          />
+          <Button
+            variant="primary"
+            onClick={() => void addItem()}
+            disabled={!draft.trim() || draftPreview.failures.length > 0}
+          >
+            <Plus size={14} />{' '}
+            {draft.trim()
+              ? `Add ${draftPreview.count} item${draftPreview.count === 1 ? '' : 's'}`
+              : 'Add'}
+          </Button>
+        </div>
+        {draft.trim() && (
+          <p className="text-xs text-muted" role="status">
+            {draftPreview.count} item{draftPreview.count === 1 ? '' : 's'} ready
+            {draftPreview.failures.length
+              ? ` · ${draftPreview.failures.length} line${draftPreview.failures.length === 1 ? '' : 's'} to fix: ${draftPreview.failures.map((f) => `Line ${f.line} “${f.raw}”`).join(', ')}`
+              : ''}
+          </p>
+        )}
       </div>
 
       {shoppingItems.length === 0 ? (

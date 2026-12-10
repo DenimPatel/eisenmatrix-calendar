@@ -115,6 +115,31 @@ async function typeInto(input: HTMLInputElement, text: string): Promise<void> {
   });
 }
 
+async function typeIntoField(field: HTMLTextAreaElement, text: string): Promise<void> {
+  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+  await act(async () => {
+    setValue.call(field, text);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+async function submitTextarea(field: HTMLTextAreaElement): Promise<void> {
+  await act(async () => {
+    field.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }),
+    );
+  });
+  for (let attempt = 0; attempt < 200; attempt++) {
+    await act(async () => new Promise((r) => setTimeout(r, 5)));
+    if (useUiStore.getState().toasts.length || useUiStore.getState().undoStack.length) return;
+  }
+}
+
+const rowsOf = (all: Awaited<ReturnType<typeof itemRepo.all>>) =>
+  all.filter((i) => i.kind === 'shopping');
+const addField = (host: HTMLElement) =>
+  host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Add shopping item"]')!;
+
 beforeEach(async () => {
   await db.items.clear();
   await db.lists.clear();
@@ -275,6 +300,50 @@ describe('ShoppingView clear purchased undo', () => {
 });
 
 describe('ShoppingView inline add merge', () => {
+  it('parses "milk 2L", previews paste count, one Undo removes dup-merged batch', async () => {
+    const mounted = await mountShopping();
+    const field = addField(mounted.host);
+    await typeIntoField(field, 'milk 2L');
+    await submitTextarea(field);
+    await waitForText(mounted.host, 'Milk');
+    const single = rowsOf(await itemRepo.all())[0];
+    expect(single.kind === 'shopping' && single.data).toMatchObject({ quantity: 2, unit: 'l' });
+    await typeIntoField(field, 'milk 2L\nEggs\nmilk 1L #groceries');
+    expect(mounted.host.textContent).toContain('3 items ready');
+    expect(mounted.host.textContent).toContain('Add 3 items');
+    await submitTextarea(field);
+    await waitForText(mounted.host, 'Eggs');
+    const rows = rowsOf(await itemRepo.all()).filter((r) => ['Milk', 'Eggs'].includes(r.title));
+    expect(rows).toHaveLength(2);
+    const milk = rows.find((r) => r.title === 'Milk')!;
+    expect(milk.kind === 'shopping' && milk.data).toMatchObject({ quantity: 5, unit: 'l' });
+    expect(milk.tags).toEqual([]);
+    expect(useUiStore.getState().undoStack).toHaveLength(2);
+    await act(async () => void (await useUiStore.getState().undo()));
+    const after = rowsOf(await itemRepo.all()).filter((r) => ['Milk', 'Eggs'].includes(r.title));
+    expect(after).toHaveLength(1);
+    expect(after[0].kind === 'shopping' && after[0].data.quantity).toBe(2);
+    await unmount(mounted);
+  });
+
+  it('reports a failing line and commits nothing so the batch stays fixable', async () => {
+    const mounted = await mountShopping();
+    const field = addField(mounted.host);
+    await typeIntoField(field, 'Eggs\n2L');
+    expect(mounted.host.textContent).toContain('Line 2');
+    expect(mounted.host.textContent).toContain('2L');
+    const add = Array.from(mounted.host.querySelectorAll('button')).find((b) =>
+      b.textContent?.trim().startsWith('Add'),
+    )!;
+    expect(add.disabled).toBe(true);
+    await submitTextarea(field);
+    expect((await itemRepo.all()).filter((i) => i.kind === 'shopping')).toHaveLength(0);
+    expect(useUiStore.getState().undoStack).toHaveLength(0);
+    expect(useUiStore.getState().toasts.some((t) => t.tone === 'error')).toBe(true);
+    expect(field.value).toBe('Eggs\n2L');
+    await unmount(mounted);
+  });
+
   it('merges a normalized duplicate inline add and shows Undo', async () => {
     await db.lists.put({
       id: 'l1',
@@ -297,13 +366,9 @@ describe('ShoppingView inline add merge', () => {
     );
     const mounted = await mountShopping();
     await waitForText(mounted.host, 'Milk');
-    const input = mounted.host.querySelector(
-      'input[aria-label="Add shopping item"]',
-    ) as HTMLInputElement;
-    await typeInto(input, '  milk ');
-    await act(async () => {
-      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    });
+    const input = addField(mounted.host);
+    await typeIntoField(input, '  milk ');
+    await submitTextarea(input);
     await waitFor(
       () => (mounted.host.textContent ?? '').includes('2'),
       'merged quantity did not render',

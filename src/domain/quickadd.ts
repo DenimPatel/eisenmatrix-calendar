@@ -667,6 +667,35 @@ export function quickAddToItem(parsed: QuickAddResult): Item {
   return item;
 }
 
+export interface ShoppingLineDraft {
+  title: string;
+  tags: string[];
+  quantity: number;
+  unit?: string;
+}
+
+/** Split pasted lines through `parseQuickAdd`; a titled-less line (e.g. "2L") is a failure. */
+export function parseShoppingLines(text: string) {
+  const items: ShoppingLineDraft[] = [];
+  const failures: Array<{ line: number; raw: string }> = [];
+  text
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .forEach((raw, index) => {
+      if (!raw.trim()) return;
+      const parsed = parseQuickAdd(raw);
+      if (!parsed.title) failures.push({ line: index + 1, raw: raw.trim() });
+      else
+        items.push({
+          title: parsed.title,
+          tags: [...parsed.tags],
+          quantity: parsed.quantity && parsed.quantity > 0 ? parsed.quantity : 1,
+          unit: parsed.unit,
+        });
+    });
+  return { items, failures, count: items.length + failures.length };
+}
+
 /** Stable id helper so quick-add chips can be keyed in the UI. */
 export function chipId(chip: QuickAddChip, index: number): string {
   return `${chip.field}-${index}-${newId().slice(0, 4)}`;

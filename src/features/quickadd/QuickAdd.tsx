@@ -55,7 +55,7 @@ export function QuickAdd() {
     setTimeOverride('');
   };
 
-  const commit = async () => {
+  const commit = async (keepOpen = false) => {
     if (!input.trim()) return;
     const item = quickAddToItem(parsed);
 
@@ -107,7 +107,8 @@ export function QuickAdd() {
     }
     if (!merged) pushToast({ message: `Added “${item.title}”`, tone: 'success' });
     reset();
-    setOpen(false);
+    if (keepOpen) inputRef.current?.focus();
+    else setOpen(false);
   };
 
   return (
@@ -135,6 +136,9 @@ export function QuickAdd() {
               }}
             >
               Cancel
+            </Button>
+            <Button variant="outline" onClick={() => void commit(true)} disabled={!input.trim()}>
+              Add another
             </Button>
             <Button variant="primary" onClick={() => void commit()} disabled={!input.trim()}>
               <Sparkles size={16} /> Add

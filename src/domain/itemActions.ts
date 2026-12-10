@@ -15,6 +15,8 @@ import {
   resolveOccurrenceStatus,
   splitSeries,
 } from './recurrence';
+import { createItem } from './itemFactory';
+import type { ShoppingLineDraft } from './quickadd';
 import { pruneExpiredAbsolute } from './reminders';
 import { habitStreak } from './stats';
 import {
@@ -96,6 +98,75 @@ export async function createItemsPersisted(items: Item[], label?: string): Promi
   pushUndo(label ?? `Create ${items.length} items`, async () => {
     await itemRepo.removeMany(items.map((i) => i.id));
   });
+}
+
+/**
+ * Add shopping lines as ONE undo (#160): group dup lines by normalized
+ * title+unit, merge against existing rows, push one undo covering fresh
+ * rows plus merged-row snapshots. Caller validates first.
+ */
+export async function addShoppingBatch(
+  drafts: ShoppingLineDraft[],
+  listId: string | null,
+): Promise<{ added: number; merged: number }> {
+  const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
+  const groups = new Map<string, Required<ShoppingLineDraft>>();
+  for (const draft of drafts) {
+    const qty = Number.isFinite(draft.quantity) && draft.quantity > 0 ? draft.quantity : 1;
+    const key = `${norm(draft.title)}|${norm(draft.unit ?? '')}`;
+    const group = groups.get(key) ?? {
+      title: draft.title,
+      quantity: 0,
+      unit: draft.unit ?? '',
+      tags: [],
+    };
+    group.quantity += qty;
+    for (const tag of draft.tags ?? []) if (!group.tags.includes(tag)) group.tags.push(tag);
+    groups.set(key, group);
+  }
+  const existing = await itemRepo.byKind('shopping');
+  const fresh: Item[] = [];
+  const befores: Item[] = [];
+  const patches: Array<{ id: string; patch: ItemPatch }> = [];
+  for (const group of groups.values()) {
+    const match = existing.find(
+      (c) =>
+        c.kind === 'shopping' &&
+        !c.archivedAt &&
+        c.listId === listId &&
+        norm(c.title) === norm(group.title) &&
+        norm(c.data.unit ?? '') === norm(group.unit),
+    );
+    if (match && match.kind === 'shopping') {
+      const baseQty = Number.isFinite(match.data.quantity) ? match.data.quantity : 1;
+      const data = { ...match.data, quantity: baseQty + group.quantity, purchased: false };
+      befores.push(match);
+      patches.push({ id: match.id, patch: { data, history: appendHistory(match, { data }) } });
+    } else {
+      fresh.push(
+        createItem({
+          kind: 'shopping',
+          title: group.title,
+          listId,
+          tags: group.tags,
+          data: {
+            quantity: group.quantity,
+            ...(group.unit ? { unit: group.unit } : {}),
+            purchased: false,
+          },
+        }),
+      );
+    }
+  }
+  if (patches.length) await itemRepo.updateMany(patches);
+  if (fresh.length) await itemRepo.createMany(fresh);
+  if (patches.length || fresh.length) {
+    pushUndo(`Add ${groups.size} shopping items`, async () => {
+      if (fresh.length) await itemRepo.removeMany(fresh.map((i) => i.id));
+      if (befores.length) await itemRepo.createMany(befores);
+    });
+  }
+  return { added: fresh.length, merged: patches.length };
 }
 
 /**
