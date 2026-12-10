@@ -213,7 +213,21 @@ describe('CalendarView target sizes', () => {
     );
     expect(today).toBeDefined();
     expect(today!.className).toContain('min-h-6');
+    // `touch-target` floors it at 44px on coarse pointers (#195 CSS); desktop min-h-6 above is unchanged.
+    expect(today!.className).toContain('touch-target');
 
+    await unmount(mounted);
+  });
+
+  it('floors mode buttons at 44px on coarse pointers via aria-pressed (#195 CSS)', async () => {
+    const mounted = await mountCalendar(1);
+    for (const m of ['day', 'week', 'month', 'year']) {
+      const button = Array.from(mounted.host.querySelectorAll('button')).find(
+        (el) => el.textContent === m,
+      );
+      expect(button, `mode button "${m}"`).toBeDefined();
+      expect(button!.getAttribute('aria-pressed')).not.toBeNull();
+    }
     await unmount(mounted);
   });
 });
@@ -302,6 +316,83 @@ describe('CalendarView overflow affordance', () => {
 
     expect(moreControl(mounted.host)).toBeUndefined();
     expect(visibleTitles(mounted.host, titles)).toHaveLength(5);
+    await unmount(mounted);
+  });
+});
+
+describe('CalendarView mobile kind dots (#156)', () => {
+  beforeEach(async () => {
+    await itemRepo.replaceAll([]);
+  });
+
+  function dotsFor(host: HTMLElement, key: string): HTMLElement {
+    const cell = dayCell(host, key);
+    const dots = cell.querySelector<HTMLElement>('[data-testid="day-dots"]');
+    expect(dots, `dots for ${key}`).not.toBeNull();
+    return dots!;
+  }
+
+  it('shows ≤3 kind dots below sm with a capped overflow, chips hidden below sm', async () => {
+    // 11 items: 3 distinct kinds + 8 tasks. Occurrence order is by id, so assert
+    // the kind-class set on a 3-item day and the cap on this 11-item day separately.
+    await itemRepo.replaceAll(
+      Array.from({ length: 11 }, (_, i) =>
+        createItem({ kind: 'task', title: `Task ${i + 1}`, start: todayKey() }),
+      ),
+    );
+    const mounted = await mountCalendar(1);
+    await waitUntil(
+      () =>
+        mounted.host
+          .querySelector('[data-testid="day-dots"]')
+          ?.querySelectorAll('span.rounded-full').length === 3,
+      'mobile kind dots',
+    );
+
+    const dots = dotsFor(mounted.host, todayKey());
+    expect(dots.className).toContain('sm:hidden');
+    expect(dots.querySelectorAll('span.rounded-full')).toHaveLength(3);
+    expect(dots.textContent).toContain('+9');
+
+    // Desktop chips render alongside, hidden below sm.
+    const chips = Array.from(dayCell(mounted.host, todayKey()).children).find(
+      (el) => el.className.includes('hidden') && !el.className.includes('sm:hidden'),
+    ) as HTMLElement;
+    expect(chips.className).toContain('hidden');
+    expect(chips.className).toContain('sm:block');
+    // First-3 shown are id-ordered, not title-ordered.
+    expect(chips.textContent).toMatch(/Task \d/);
+
+    // The dots cell still selects the day via the #154 day button.
+    const dayButton = mounted.host.querySelector<HTMLElement>(
+      `[aria-label="Select ${todayKey()}"]`,
+    )!;
+    await act(async () => {
+      dayButton.click();
+    });
+    expect(dayButton.getAttribute('aria-current')).toBe('date');
+    expect(mounted.host.querySelector(`[aria-label="Agenda for ${todayKey()}"]`)).not.toBeNull();
+    await unmount(mounted);
+  });
+
+  it('shows no overflow text at 3 items and in week mode too', async () => {
+    // Exactly 3 items of distinct kinds: all three dot classes, no overflow.
+    await itemRepo.replaceAll([
+      createItem({ kind: 'task', title: 'Task one', start: todayKey() }),
+      createItem({ kind: 'habit', title: 'Habit two', start: todayKey() }),
+      createItem({ kind: 'note', title: 'Note three', start: todayKey() }),
+    ]);
+    const mounted = await mountCalendar(1);
+    await waitForOccurrences(mounted.host, ['Task one', 'Habit two', 'Note three']);
+    await switchMode(mounted.host, 'week');
+
+    const dots = dotsFor(mounted.host, todayKey());
+    expect(dots.querySelectorAll('span.rounded-full')).toHaveLength(3);
+    const dotClasses = Array.from(dots.querySelectorAll('span.rounded-full')).map((el) =>
+      el.className.split(' ').find((c) => c.startsWith('bg-')),
+    );
+    expect(dotClasses.sort()).toEqual(['bg-accent', 'bg-q3', 'bg-q4']);
+    expect(dots.textContent).not.toContain('+');
     await unmount(mounted);
   });
 });

@@ -27,6 +27,7 @@ import { ItemCard } from '@/features/item/ItemCard';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { createItem } from '@/domain/itemFactory';
+import { KIND_META } from '@/features/item/kindMeta';
 import { cn } from '@/lib/cn';
 import { weekdayLabels } from '@/lib/labels';
 import { ChevronLeft, ChevronRight, CalendarDays, Plus } from 'lucide-react';
@@ -186,7 +187,7 @@ export function CalendarView() {
             <button
               type="button"
               onClick={goToday}
-              className="min-h-6 px-2 text-xs font-medium text-muted hover:text-fg"
+              className="touch-target min-h-6 px-2 text-xs font-medium text-muted hover:text-fg"
             >
               Today
             </button>
@@ -311,7 +312,32 @@ export function CalendarView() {
                       </span>
                     </button>
                   </div>
-                  <div className="space-y-1">
+                  {/* Below sm the truncated chip titles are unreadable at ~48px/col;
+                      show kind dots instead. The cell still selects via the same
+                      #154 day button above, which opens the agenda panel. */}
+                  {dayOccurrences.length > 0 && (
+                    <div
+                      data-testid="day-dots"
+                      aria-hidden="true"
+                      className="flex items-center gap-1 px-0.5 sm:hidden"
+                    >
+                      {dayOccurrences.slice(0, 3).map((occ) => (
+                        <span
+                          key={`${occ.item.id}-${occ.occKey}`}
+                          className={cn(
+                            'h-2 w-2 shrink-0 rounded-full',
+                            KIND_META[occ.item.kind].dotClass,
+                          )}
+                        />
+                      ))}
+                      {dayOccurrences.length > 3 && (
+                        <span className="text-[10px] leading-4 text-muted">
+                          {dayOccurrences.length > 9 ? '+9' : `+${dayOccurrences.length - 3}`}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  <div className="hidden space-y-1 sm:block">
                     {shown.map((occ) => (
                       <button
                         key={`${occ.item.id}-${occ.occKey}`}
