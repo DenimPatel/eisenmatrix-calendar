@@ -2,12 +2,18 @@ import { create } from 'zustand';
 import type { Item, ItemKind, ItemStatus, ThemePreference } from '@/types';
 import { newId } from '@/lib/id';
 
+export interface ToastAction {
+  label: string;
+  onAction: () => void | Promise<void>;
+}
+
 export interface Toast {
   id: string;
   message: string;
   tone: 'info' | 'success' | 'error';
   actionLabel?: string;
   onAction?: () => void | Promise<void>;
+  actions?: ToastAction[];
   duration: number;
 }
 
@@ -190,7 +196,8 @@ export const useUiStore = create<UiState>((set, get) => ({
     const id = newId();
     // Actionable toasts default long; an explicit duration (incl. 0 = sticky) always wins.
     const duration =
-      toast.duration ?? (toast.onAction ? UNDO_TOAST_DURATION_MS : TOAST_DURATION_MS);
+      toast.duration ??
+      (toast.onAction || toast.actions?.length ? UNDO_TOAST_DURATION_MS : TOAST_DURATION_MS);
     const next = [...get().toasts, { ...toast, id, duration }];
     // Oldest-first cap on the visible stack only; the undo stack keeps its entries.
     for (const evicted of next.splice(0, Math.max(0, next.length - MAX_VISIBLE_TOASTS))) {

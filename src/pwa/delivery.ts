@@ -10,6 +10,13 @@ export const LOOKBACK_MS = 24 * 60 * 60 * 1000;
 
 type PushToast = (toast: Omit<Toast, 'id' | 'duration'> & { duration?: number }) => void;
 
+/** Reminder-toast item actions, injected by ReminderRuntime (no delivery→itemActions import). */
+export interface ReminderToastHandlers {
+  snooze: (itemId: string, occKey: string, minutes: number) => void | Promise<void>;
+  done: (itemId: string, occKey: string) => void | Promise<void>;
+  open: (itemId: string, occKey: string) => void | Promise<void>;
+}
+
 export interface DeliverOptions {
   toastDuration?: number;
   /** Prefix of the fallback toast; defaults to the notification title. */
@@ -28,6 +35,7 @@ export interface DeliverOptions {
    * inflate the "undelivered reminders" count.
    */
   recordFailure?: boolean;
+  reminderActions?: ReminderToastHandlers;
   /** Test seams; production uses the real notification API, store and document. */
   show?: (title: string, options: AppNotificationOptions) => Promise<boolean>;
   pushToast?: PushToast;
@@ -82,6 +90,7 @@ export async function deliver(
     isVisible = documentIsVisible,
     notifyEnabled = false,
     recordFailure = true,
+    reminderActions,
   } = options;
 
   // Dedupe per reminder (not per occurrence) so an item with several reminders
@@ -104,7 +113,30 @@ export async function deliver(
     return false;
   }
 
-  pushToast({ message: `${toastTitle} — ${body}`, tone, duration: toastDuration });
+  // The toast is the delivery record point (logged below); acting never records again.
+  // The digest has no occurrence to act on. A snooze's fresh reminder id gives a fresh
+  // dedupe key, so its re-fire is not deduped out by this record.
+  const actions =
+    reminderActions && itemId !== DIGEST_TAG
+      ? [
+          {
+            label: 'Snooze 10m',
+            onAction: () => reminderActions.snooze(itemId, occurrenceKey, 10),
+          },
+          {
+            label: 'Snooze 1h',
+            onAction: () => reminderActions.snooze(itemId, occurrenceKey, 60),
+          },
+          { label: 'Done', onAction: () => reminderActions.done(itemId, occurrenceKey) },
+          { label: 'Open', onAction: () => reminderActions.open(itemId, occurrenceKey) },
+        ]
+      : undefined;
+  pushToast({
+    message: `${toastTitle} — ${body}`,
+    tone,
+    duration: toastDuration,
+    ...(actions ? { actions } : {}),
+  });
   await reminderLogRepo.record(itemId, dedupeKey);
   await reminderFailureRepo.clear(itemId, dedupeKey);
   return true;
