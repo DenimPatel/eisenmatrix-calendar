@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -20,6 +20,7 @@ import { createItem } from '@/domain/itemFactory';
 import {
   archiveItems,
   completeItems,
+  createItemPersisted,
   deleteItems,
   moveItems,
   restoreItems,
@@ -53,6 +54,9 @@ export function ListView() {
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [newListName, setNewListName] = useState('');
   const [showArchived, setShowArchived] = useState(false);
+  const [inlineOpen, setInlineOpen] = useState(false);
+  const [inlineDraft, setInlineDraft] = useState('');
+  const inlineInputRef = useRef<HTMLInputElement>(null);
 
   const activeListId = filters.listId;
 
@@ -166,6 +170,26 @@ export function ListView() {
   const createFirstItem = () =>
     openEditor(createItem({ kind: 'task', start: formatISODate(new Date()) }));
 
+  useEffect(() => {
+    if (inlineOpen) inlineInputRef.current?.focus();
+  }, [inlineOpen]);
+
+  const endInline = () => {
+    setInlineOpen(false);
+    setInlineDraft('');
+  };
+
+  const addInlineItem = async () => {
+    const title = inlineDraft.trim();
+    if (!title) return;
+    const listId = activeListId && activeListId !== 'inbox' ? activeListId : null;
+    await createItemPersisted(
+      createItem({ kind: 'task', title, listId, start: formatISODate(new Date()) }),
+    );
+    setInlineDraft('');
+    inlineInputRef.current?.focus();
+  };
+
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-[15rem_1fr]">
       <h1 className="text-2xl font-bold text-fg col-span-full">Lists</h1>
@@ -269,7 +293,13 @@ export function ListView() {
             ]}
           />
           <label className="flex items-center gap-1.5 text-xs text-muted">
-            <Checkbox checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
+            <Checkbox
+              checked={showArchived}
+              onChange={(e) => {
+                setShowArchived(e.target.checked);
+                if (e.target.checked) endInline();
+              }}
+            />
             Archived
           </label>
           <Button variant="primary" size="sm" onClick={createFirstItem}>
@@ -491,6 +521,39 @@ export function ListView() {
               ))}
           </div>
         </div>
+        {!showArchived && (
+          <div
+            className="border-t border-border p-3"
+            onBlur={(e) => {
+              if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget))
+                endInline();
+            }}
+          >
+            {inlineOpen ? (
+              <div className="flex gap-2">
+                <input
+                  ref={inlineInputRef}
+                  className="input"
+                  aria-label="Add item inline"
+                  placeholder="Add item and press Enter…"
+                  value={inlineDraft}
+                  onChange={(e) => setInlineDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void addInlineItem();
+                    else if (e.key === 'Escape') endInline();
+                  }}
+                />
+                <Button variant="primary" size="sm" onClick={() => void addInlineItem()}>
+                  <Plus size={14} /> Add
+                </Button>
+              </div>
+            ) : (
+              <Button variant="ghost" size="sm" onClick={() => setInlineOpen(true)}>
+                <Plus size={14} /> Add item inline
+              </Button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

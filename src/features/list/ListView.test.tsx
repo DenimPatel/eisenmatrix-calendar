@@ -528,3 +528,126 @@ describe('ListView bulk actions: grouped undo and hidden selections', () => {
     await unmount(mounted);
   });
 });
+
+describe('ListView inline add', () => {
+  const inlineInput = (host: HTMLElement) =>
+    host.querySelector<HTMLInputElement>('input[aria-label="Add item inline"]');
+
+  async function openInline(host: HTMLElement): Promise<HTMLInputElement> {
+    await act(async () => {
+      buttonByText(host, 'Add item inline')!.click();
+    });
+    expect(inlineInput(host)).not.toBeNull();
+    return inlineInput(host)!;
+  }
+
+  async function typeAndKey(input: HTMLInputElement, text: string, key: string): Promise<void> {
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setValue.call(input, text);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    });
+  }
+
+  it('creates in the active list on Enter, keeps focus, and does not open the editor', async () => {
+    await db.lists.add({
+      id: 'list-1',
+      name: 'Work',
+      kind: 'project',
+      color: 'accent',
+      icon: 'list',
+      order: 0,
+      archivedAt: null,
+      createdAt: 0,
+      updatedAt: 0,
+    });
+    useUiStore.setState({
+      filters: { search: '', kinds: [], statuses: [], listId: 'list-1', tags: [] },
+    });
+    const mounted = await mountList();
+    const input = await openInline(mounted.host);
+    await typeAndKey(input, 'Inline task', 'Enter');
+    await waitForRow(mounted.host, 'Inline task');
+
+    const stored = (await itemRepo.all()).find((i) => i.title === 'Inline task')!;
+    expect(stored).toBeDefined();
+    expect(stored.listId).toBe('list-1');
+    expect(stored.kind).toBe('task');
+    expect(useUiStore.getState().editor.open).toBe(false);
+    expect(document.activeElement).toBe(inlineInput(mounted.host));
+    expect(inlineInput(mounted.host)!.value).toBe('');
+    await unmount(mounted);
+  });
+
+  it('falls back to Inbox (null listId) for All and Inbox selections', async () => {
+    for (const [listId, label] of [
+      [null, 'All'],
+      ['inbox', 'Inbox'],
+    ] as const) {
+      await db.items.clear();
+      useUiStore.setState({
+        filters: { search: '', kinds: [], statuses: [], listId, tags: [] },
+        editor: { open: false, item: null, occurrenceKey: null, splitMode: 'all' },
+      });
+      const mounted = await mountList();
+      const input = await openInline(mounted.host);
+      const title = `${label} inline task`;
+      await typeAndKey(input, title, 'Enter');
+      await waitForRow(mounted.host, title);
+      expect((await itemRepo.all()).find((i) => i.title === title)?.listId).toBeNull();
+      expect(useUiStore.getState().editor.open).toBe(false);
+      await unmount(mounted);
+    }
+  });
+
+  it('ends inline editing on Esc without creating an item', async () => {
+    const mounted = await mountList();
+    const input = await openInline(mounted.host);
+    await typeAndKey(input, 'Discarded task', 'Escape');
+    expect(inlineInput(mounted.host)).toBeNull();
+    expect(buttonByText(mounted.host, 'Add item inline')).toBeDefined();
+    expect(await itemRepo.all()).toHaveLength(0);
+    await unmount(mounted);
+  });
+
+  it('ends inline editing on blur without creating an item', async () => {
+    const mounted = await mountList();
+    const input = await openInline(mounted.host);
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setValue.call(input, 'Blurred task');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.focus();
+      input.blur();
+    });
+    await waitFor(() => inlineInput(mounted.host) === null, 'inline input did not end on blur');
+    expect(await itemRepo.all()).toHaveLength(0);
+    await unmount(mounted);
+  });
+
+  it('hides the inline input while the Archived view is on', async () => {
+    const mounted = await mountList();
+    await openInline(mounted.host);
+    const toggleArchived = async () => {
+      const box = Array.from(mounted.host.querySelectorAll('label'))
+        .find((el) => el.textContent?.trim() === 'Archived')
+        ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+      expect(box).not.toBeNull();
+      await act(async () => {
+        box!.click();
+      });
+    };
+    await toggleArchived();
+    expect(inlineInput(mounted.host)).toBeNull();
+    expect(buttonByText(mounted.host, 'Add item inline')).toBeUndefined();
+    await toggleArchived();
+    await waitFor(
+      () => buttonByText(mounted.host, 'Add item inline') !== undefined,
+      'inline trigger did not return after leaving Archived',
+    );
+    await unmount(mounted);
+  });
+});
