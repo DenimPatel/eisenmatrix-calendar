@@ -70,11 +70,11 @@ export function recurrenceToRRule(rule: RecurrenceRule, dateOnlyStart: boolean):
   const parts = [`FREQ=${rule.freq.toUpperCase()}`, `INTERVAL=${Math.max(1, rule.interval)}`];
   if (rule.byWeekday?.length)
     parts.push(`BYDAY=${rule.byWeekday.map((d) => DAY_CODES[d]).join(',')}`);
-  if (rule.byMonthDay?.length && rule.freq === 'monthly') {
-    parts.push(`BYMONTHDAY=${rule.byMonthDay.join(',')}`);
-  }
-  if (rule.byMonth?.length && rule.freq === 'yearly') {
+  if (rule.freq === 'yearly' && rule.byMonth?.length) {
     parts.push(`BYMONTH=${rule.byMonth.join(',')}`);
+  }
+  if (rule.byMonthDay?.length && (rule.freq === 'monthly' || rule.freq === 'yearly')) {
+    parts.push(`BYMONTHDAY=${rule.byMonthDay.join(',')}`);
   }
   const until = rule.until ? parseLocalDate(rule.until) : null;
   // RFC 5545 §3.3.10: COUNT and UNTIL MUST NOT occur in the same RRULE. A "this and future"

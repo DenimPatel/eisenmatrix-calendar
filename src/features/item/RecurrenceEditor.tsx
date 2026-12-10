@@ -1,6 +1,6 @@
 import { Button } from '@/components/ui/Button';
 import { Field, Select, Toggle } from '@/components/ui/Form';
-import { FREQUENCY_LABELS, WEEKDAY_FULL, WEEKDAY_SHORT } from '@/lib/labels';
+import { FREQUENCY_LABELS, MONTH_FULL, WEEKDAY_FULL, WEEKDAY_SHORT } from '@/lib/labels';
 import { cn } from '@/lib/cn';
 import { parseLocalDate } from '@/lib/date';
 import type { Frequency, RecurrenceRule } from '@/types';
@@ -38,6 +38,18 @@ export function RecurrenceEditor({ value, start, weekStartsOn, onChange }: Recur
   };
 
   const selectedWeekdays = value?.byWeekday?.length ? value.byWeekday : [startDate.getDay()];
+
+  const toggleMonth = (month: number) => {
+    if (!value) return;
+    const current = new Set(value.byMonth?.length ? value.byMonth : [startDate.getMonth() + 1]);
+    if (current.has(month)) {
+      if (current.size === 1) return;
+      current.delete(month);
+    } else current.add(month);
+    update({ byMonth: [...current].sort((a, b) => a - b) });
+  };
+
+  const selectedMonths = value?.byMonth?.length ? value.byMonth : [startDate.getMonth() + 1];
 
   const endMode = value?.until ? 'until' : value?.count ? 'count' : 'never';
 
@@ -105,7 +117,7 @@ export function RecurrenceEditor({ value, start, weekStartsOn, onChange }: Recur
             </Field>
           )}
 
-          {value.freq === 'monthly' && (
+          {(value.freq === 'monthly' || value.freq === 'yearly') && (
             <div className="flex items-end gap-3">
               <Field label="On day" className="w-24">
                 <input
@@ -133,6 +145,40 @@ export function RecurrenceEditor({ value, start, weekStartsOn, onChange }: Recur
                 Last day of month
               </label>
             </div>
+          )}
+
+          {value.freq === 'yearly' && (
+            <Field label="In months">
+              <div className="flex flex-wrap gap-1">
+                {MONTH_FULL.map((fullLabel, monthIdx) => {
+                  const label = fullLabel.slice(0, 3);
+                  const month = monthIdx + 1;
+                  const active = selectedMonths.includes(month);
+                  const isSoleSelected = active && selectedMonths.length === 1;
+                  return (
+                    <button
+                      key={month}
+                      type="button"
+                      aria-label={MONTH_FULL[monthIdx]}
+                      aria-pressed={active}
+                      disabled={isSoleSelected}
+                      onClick={() => toggleMonth(month)}
+                      className={cn(
+                        'rounded-full px-2.5 py-1 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60',
+                        active
+                          ? 'bg-accent text-accent-fg'
+                          : 'bg-surface text-muted hover:bg-border',
+                      )}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              {selectedMonths.length === 1 && (
+                <p className="mt-1.5 text-xs text-muted">At least one month must stay selected.</p>
+              )}
+            </Field>
           )}
 
           <div className="flex flex-wrap items-end gap-3">

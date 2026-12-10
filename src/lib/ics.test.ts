@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { foldLine, itemsToICS, recurrenceToRRule } from './ics';
 import { createItem } from '@/domain/itemFactory';
-import { splitSeries } from '@/domain/recurrence';
+import { expandOccurrences, splitSeries } from '@/domain/recurrence';
 import type { Item, RecurrenceRule } from '@/types';
 
 describe('ics', () => {
@@ -311,6 +311,62 @@ describe('ics', () => {
     expect(headRule).toBe('FREQ=DAILY;INTERVAL=1;UNTIL=20260102');
     expect(headRule.match(/COUNT=|UNTIL=/g) ?? []).toHaveLength(1);
     expect(recurrenceToRRule(tail.recurrence!, true)).toBe('FREQ=DAILY;INTERVAL=1;COUNT=3');
+  });
+
+  const yr = (patch: Partial<RecurrenceRule> = {}): RecurrenceRule => ({
+    freq: 'yearly',
+    interval: 1,
+    weekStartsOn: 1,
+    exceptions: [],
+    overrides: {},
+    ...patch,
+  });
+
+  it('emits yearly BYMONTH and BYMONTHDAY for stored months/days', () => {
+    expect(recurrenceToRRule(yr({ byMonth: [2], byMonthDay: [29] }), false)).toBe(
+      'FREQ=YEARLY;INTERVAL=1;BYMONTH=2;BYMONTHDAY=29',
+    );
+    expect(recurrenceToRRule(yr({ byMonth: [1, 7], byMonthDay: [31] }), false)).toBe(
+      'FREQ=YEARLY;INTERVAL=1;BYMONTH=1,7;BYMONTHDAY=31',
+    );
+    expect(recurrenceToRRule(yr({ byMonth: [2], byMonthDay: [-1] }), false)).toBe(
+      'FREQ=YEARLY;INTERVAL=1;BYMONTH=2;BYMONTHDAY=-1',
+    );
+    const item = createItem({ kind: 'task', title: 'Leap', start: '2024-02-29', allDay: true });
+    item.recurrence = yr({ byMonth: [2], byMonthDay: [29] });
+    expect(itemsToICS([item])).toContain('RRULE:FREQ=YEARLY;INTERVAL=1;BYMONTH=2;BYMONTHDAY=29');
+  });
+
+  it('omits BYMONTHDAY/BYMONTH when unset and keeps interval 2 yearly bare', () => {
+    expect(recurrenceToRRule(yr({ byMonth: [2] }), false)).toBe('FREQ=YEARLY;INTERVAL=1;BYMONTH=2');
+    expect(recurrenceToRRule(yr({ interval: 2, byMonth: [2] }), false)).toBe(
+      'FREQ=YEARLY;INTERVAL=2;BYMONTH=2',
+    );
+    expect(recurrenceToRRule(yr({ interval: 2 }), false)).toBe('FREQ=YEARLY;INTERVAL=2');
+    expect(recurrenceToRRule(yr(), true)).toBe('FREQ=YEARLY;INTERVAL=1');
+  });
+
+  it('keeps monthly/daily/weekly RRULE strings unchanged alongside yearly', () => {
+    const base = { weekStartsOn: 1 as const, exceptions: [], overrides: {} };
+    expect(
+      recurrenceToRRule({ ...base, freq: 'monthly', interval: 1, byMonthDay: [15] }, false),
+    ).toBe('FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=15');
+    expect(
+      recurrenceToRRule({ ...base, freq: 'monthly', interval: 3, byMonthDay: [-1] }, false),
+    ).toBe('FREQ=MONTHLY;INTERVAL=3;BYMONTHDAY=-1');
+    expect(recurrenceToRRule({ ...base, freq: 'daily', interval: 2 }, false)).toBe(
+      'FREQ=DAILY;INTERVAL=2',
+    );
+    expect(recurrenceToRRule(weeklyRule, false)).toBe('FREQ=WEEKLY;INTERVAL=1;BYDAY=MO');
+  });
+
+  it('pins Feb 29 yearly clamp semantics the exported rule relies on', () => {
+    const item = createItem({ kind: 'task', title: 'Leap day', start: '2024-02-29', allDay: true });
+    item.recurrence = yr({ byMonth: [2], byMonthDay: [29] });
+    const keys = expandOccurrences(item, new Date(2024, 0, 1), new Date(2028, 11, 31)).map(
+      (o) => o.occKey,
+    );
+    expect(keys).toEqual(['2024-02-29', '2025-02-28', '2026-02-28', '2027-02-28', '2028-02-29']);
   });
 
   describe('RFC 5545 line folding', () => {
