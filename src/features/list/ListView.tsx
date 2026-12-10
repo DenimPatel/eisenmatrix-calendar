@@ -23,6 +23,7 @@ import {
   createItemPersisted,
   deleteItems,
   moveItems,
+  restoreItem,
   restoreItems,
   toggleDone,
 } from '@/domain/itemActions';
@@ -34,7 +35,7 @@ import { formatISODate } from '@/lib/date';
 import { cn } from '@/lib/cn';
 import type { Item, ItemStatus, List } from '@/types';
 
-type SortKey = 'date' | 'priority' | 'title' | 'created';
+type SortKey = 'date' | 'priority' | 'title' | 'created' | 'archived';
 
 /**
  * Shared desktop track template for the header row and every body row so the two grids stay
@@ -83,6 +84,7 @@ export function ListView() {
       if (sortKey === 'date') comparison = (a.start ?? '9999').localeCompare(b.start ?? '9999');
       else if (sortKey === 'priority') comparison = priorityScore(a) - priorityScore(b);
       else if (sortKey === 'title') comparison = a.title.localeCompare(b.title);
+      else if (sortKey === 'archived') comparison = (a.archivedAt ?? 0) - (b.archivedAt ?? 0);
       else comparison = a.createdAt - b.createdAt;
       return sortAsc ? comparison : -comparison;
     });
@@ -200,6 +202,7 @@ export function ListView() {
   };
 
   const liveItems = items.filter((i) => !i.archivedAt);
+  const archivedCount = items.length - liveItems.length;
   const progressFor = (subset: Item[]) => ({
     open: subset.filter((i) => i.status === 'todo' || i.status === 'doing').length,
     total: subset.length,
@@ -313,10 +316,15 @@ export function ListView() {
               onChange={(e) => {
                 setShowArchived(e.target.checked);
                 if (e.target.checked) endInline();
+                else if (sortKey === 'archived') {
+                  setSortKey('date');
+                  setSortAsc(true);
+                }
               }}
             />
             Archived
           </label>
+          <span className="text-xs text-muted">{archivedCount} archived</span>
           <label className="flex items-center gap-1.5 text-xs text-muted">
             <Checkbox
               checked={hideCompleted}
@@ -417,15 +425,15 @@ export function ListView() {
               <span role="columnheader">Status</span>
               <div
                 role="columnheader"
-                aria-sort={sortDirection('date')}
+                aria-sort={sortDirection(showArchived ? 'archived' : 'date')}
                 className="flex items-center"
               >
                 <button
                   type="button"
                   className="flex items-center gap-1"
-                  onClick={() => toggleSort('date')}
+                  onClick={() => toggleSort(showArchived ? 'archived' : 'date')}
                 >
-                  Date <ArrowUpDown size={12} />
+                  {showArchived ? 'Archived' : 'Date'} <ArrowUpDown size={12} />
                 </button>
               </div>
             </div>
@@ -512,8 +520,32 @@ export function ListView() {
                         {ITEM_STATUS_LABELS[item.status]}
                       </span>
                     </span>
-                    <span role="cell" className="truncate whitespace-nowrap text-xs text-muted">
-                      {item.start?.slice(0, 10) ?? ''}
+                    <span
+                      role="cell"
+                      className={cn(
+                        'truncate whitespace-nowrap text-xs text-muted',
+                        showArchived && 'flex flex-wrap items-center gap-1',
+                      )}
+                    >
+                      {showArchived ? (
+                        <>
+                          <span>
+                            {item.archivedAt
+                              ? `Archived ${formatISODate(new Date(item.archivedAt))}`
+                              : 'Archived'}
+                          </span>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Restore ${item.title || 'Untitled'}`}
+                            onClick={() => void restoreItem(item)}
+                          >
+                            <ArchiveRestore size={14} /> Restore
+                          </Button>
+                        </>
+                      ) : (
+                        (item.start?.slice(0, 10) ?? '')
+                      )}
                     </span>
                   </div>
                 );
@@ -529,6 +561,18 @@ export function ListView() {
                   action={
                     <Button variant="outline" size="sm" onClick={() => setHideCompleted(false)}>
                       Show completed
+                    </Button>
+                  }
+                />
+              ) : showArchived && !hasActiveFilter ? (
+                <EmptyState
+                  className="m-4"
+                  icon={<Archive size={20} />}
+                  title="Nothing archived"
+                  description="Archived items will appear here."
+                  action={
+                    <Button variant="outline" size="sm" onClick={() => setShowArchived(false)}>
+                      Show live items
                     </Button>
                   }
                 />

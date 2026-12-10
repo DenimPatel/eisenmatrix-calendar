@@ -826,3 +826,101 @@ describe('ListView progress counts and hide completed (#171)', () => {
     await unmount(mounted);
   });
 });
+
+describe('ListView archived browsing (#198)', () => {
+  async function toggleArchived(host: HTMLElement): Promise<void> {
+    const box = Array.from(host.querySelectorAll('label'))
+      .find((el) => el.textContent?.trim() === 'Archived')
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(box).not.toBeNull();
+    await act(async () => {
+      box!.click();
+    });
+  }
+  async function seedArchived(title: string, archivedAt: number, start: string): Promise<void> {
+    await itemRepo.create({
+      ...createItem({ kind: 'task', title, start }),
+      archivedAt,
+    });
+  }
+  const rowWith = (host: HTMLElement, title: string) =>
+    bodyRows(host).find((r) => r.textContent?.includes(title));
+
+  it('shows Nothing archived with Show live items and a 0 count, not the Add-item trap', async () => {
+    const mounted = await mountList();
+    await waitForText(mounted.host, 'No items yet');
+    await toggleArchived(mounted.host);
+    await waitForText(mounted.host, 'Nothing archived');
+    expect(mounted.host.textContent).not.toContain('No items yet');
+    expect(buttonByText(mounted.host, 'Add item')).toBeUndefined();
+    expect(mounted.host.textContent).toContain('0 archived');
+    await act(async () => {
+      buttonByText(mounted.host, 'Show live items')!.click();
+    });
+    await waitForText(mounted.host, 'No items yet');
+    await unmount(mounted);
+  });
+
+  it('keeps No items match when another filter is active in archived view', async () => {
+    await seedArchived('Filtered archived', new Date(2026, 0, 15, 12).getTime(), '2026-01-01');
+    useUiStore.setState({
+      filters: { search: 'zzz-no-match', kinds: [], statuses: [], listId: null, tags: [] },
+    });
+    const mounted = await mountList();
+    await toggleArchived(mounted.host);
+    await waitForText(mounted.host, 'No items match');
+    expect(mounted.host.textContent).not.toContain('Nothing archived');
+    await unmount(mounted);
+  });
+
+  it('shows the archived count and Archived <date> rows, sortable by archivedAt', async () => {
+    await seedArchived('Older archived', new Date(2026, 0, 15, 12).getTime(), '2026-12-01');
+    await seedArchived('Newer archived', new Date(2026, 5, 20, 12).getTime(), '2026-01-01');
+    const mounted = await mountList();
+    await waitForText(mounted.host, '2 archived');
+    await toggleArchived(mounted.host);
+    await waitForRow(mounted.host, 'Older archived');
+    expect(rowWith(mounted.host, 'Older archived')!.textContent).toContain('Archived 2026-01-15');
+    expect(rowWith(mounted.host, 'Older archived')!.textContent).not.toContain('2026-12-01');
+    expect(rowWith(mounted.host, 'Newer archived')!.textContent).toContain('Archived 2026-06-20');
+    const titles = () =>
+      bodyRows(mounted.host).map((r) => (r.textContent?.includes('Older') ? 'Older' : 'Newer'));
+    expect(titles()[0]).toBe('Newer');
+    await act(async () => {
+      sortButton(mounted.host, 'Archived').click();
+    });
+    expect(sortState(mounted.host, 'Archived')).toBe('ascending');
+    expect(titles()[0]).toBe('Older');
+    await act(async () => {
+      sortButton(mounted.host, 'Archived').click();
+    });
+    expect(sortState(mounted.host, 'Archived')).toBe('descending');
+    expect(titles()[0]).toBe('Newer');
+    await unmount(mounted);
+  });
+
+  it('restores a single archived row via its per-row Restore button only', async () => {
+    await seedArchived('Restore me row', new Date(2026, 0, 15, 12).getTime(), '2026-01-01');
+    await seedArchived('Keep archived', new Date(2026, 0, 16, 12).getTime(), '2026-01-02');
+    const mounted = await mountList();
+    await waitForText(mounted.host, '2 archived');
+    expect(mounted.host.querySelector('button[aria-label="Restore Restore me row"]')).toBeNull();
+    await toggleArchived(mounted.host);
+    await waitForRow(mounted.host, 'Restore me row');
+    const restore = mounted.host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Restore Restore me row"]',
+    );
+    expect(restore).not.toBeNull();
+    await act(async () => {
+      restore!.click();
+    });
+    await waitFor(
+      () => !bodyRows(mounted.host).some((r) => r.textContent?.includes('Restore me row')),
+      'per-row restored row did not leave archived view',
+    );
+    const stored = await itemRepo.all();
+    expect(stored.find((i) => i.title === 'Restore me row')?.archivedAt).toBeNull();
+    expect(stored.find((i) => i.title === 'Keep archived')?.archivedAt).not.toBeNull();
+    await unmount(mounted);
+  });
+});
