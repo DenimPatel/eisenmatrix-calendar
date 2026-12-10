@@ -69,7 +69,7 @@ export function ToastHost() {
                 void toast.onAction?.();
                 dismissToast(toast.id);
               }}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-accent hover:bg-accent-soft"
+              className="touch-target inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-accent hover:bg-accent-soft"
             >
               <Undo2 size={12} />
               {toast.actionLabel}
@@ -85,7 +85,7 @@ export function ToastHost() {
                     void action.onAction();
                     dismissToast(toast.id);
                   }}
-                  className="rounded-md px-2 py-1 text-xs font-semibold text-accent hover:bg-accent-soft"
+                  className="touch-target rounded-md px-2 py-1 text-xs font-semibold text-accent hover:bg-accent-soft"
                 >
                   {action.label}
                 </button>
@@ -96,7 +96,7 @@ export function ToastHost() {
             type="button"
             onClick={() => dismissToast(toast.id)}
             aria-label="Dismiss notification"
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted hover:text-fg"
+            className="touch-target flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted hover:text-fg"
           >
             <X size={14} />
           </button>

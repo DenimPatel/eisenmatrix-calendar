@@ -65,7 +65,7 @@ export function Sheet({
         aria-label={title ? undefined : ariaLabel || 'Panel'}
         aria-describedby={subtitle ? subtitleId : undefined}
         className={cn(
-          'flex h-full w-full flex-col border-border bg-surface shadow-2xl animate-slide-up',
+          'sheet-panel flex w-full flex-col border-border bg-surface shadow-2xl animate-slide-up',
           'sm:animate-slide-in-right sm:border-l',
           width === 'lg' ? 'sm:max-w-2xl' : 'sm:max-w-xl',
         )}
@@ -86,7 +86,11 @@ export function Sheet({
           </Button>
         </div>
         <div className="flex-1 overflow-y-auto p-4">{children}</div>
-        {footer && <div className="border-t border-border bg-elevated p-4">{footer}</div>}
+        {footer && (
+          <div className="border-t border-border bg-elevated p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+            {footer}
+          </div>
+        )}
       </div>
     </div>
   );

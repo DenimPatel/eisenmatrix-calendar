@@ -77,7 +77,7 @@ export function Dialog({
         aria-label={title ? undefined : ariaLabel || 'Dialog'}
         aria-describedby={description ? descriptionId : undefined}
         className={cn(
-          'flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-2xl border border-border bg-surface shadow-2xl animate-slide-up sm:rounded-2xl',
+          'dialog-panel flex w-full flex-col overflow-hidden rounded-t-2xl border border-border bg-surface shadow-2xl animate-slide-up sm:rounded-2xl',
           sizes[size],
           className,
         )}
@@ -107,7 +107,11 @@ export function Dialog({
           </div>
         )}
         <div className="flex-1 overflow-y-auto p-4">{children}</div>
-        {footer && <div className="border-t border-border bg-elevated p-4">{footer}</div>}
+        {footer && (
+          <div className="border-t border-border bg-elevated p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+            {footer}
+          </div>
+        )}
       </div>
     </div>
   );
