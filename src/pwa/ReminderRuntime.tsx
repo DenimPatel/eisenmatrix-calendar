@@ -8,7 +8,13 @@ import { upcomingReminders, withSnooze } from '@/domain/reminders';
 import { useUiStore } from '@/store/useUiStore';
 import { DEFAULT_SETTINGS, type AppSettings, type Item, type Reminder } from '@/types';
 import { notificationPermission } from './notifications';
-import { LOOKBACK_MS, deliver, deliverDigest, undeliveredCount } from './delivery';
+import {
+  LOOKBACK_MS,
+  deliver,
+  deliverDigest,
+  undeliveredCount,
+  type ReminderToastHandlers,
+} from './delivery';
 
 interface TickGate {
   /** Resolves the first time the gate is opened. */
@@ -101,6 +107,38 @@ export function ReminderRuntime() {
       }
     };
 
+    // In-app toast actions mirror the SW notification actions below, on fresh rows.
+    const withItem = (itemId: string, run: (item: Item) => Promise<void>) =>
+      (async () => {
+        try {
+          const item = await itemRepo.get(itemId);
+          if (item) await run(item);
+        } catch (error) {
+          reportFailure('A reminder toast action could not be applied.', error, {
+            level: 'debug',
+            toast: false,
+          });
+        }
+      })();
+    const reminderActions: ReminderToastHandlers = {
+      snooze: (itemId, _occKey, minutes) =>
+        withItem(itemId, async (item) => {
+          const snooze: Reminder = {
+            id: newId(),
+            absolute: Date.now() + minutes * 60_000,
+            label: `Snoozed ${minutes}m`,
+          };
+          await patchItem(
+            item.id,
+            { reminders: withSnooze(item.reminders, snooze) },
+            { silent: true, trackHistory: false },
+          );
+          pushToast({ message: `Snoozed for ${minutes} minutes`, tone: 'info' });
+        }),
+      done: (itemId, occKey) => withItem(itemId, (item) => toggleDone(item, occKey)),
+      open: (itemId, occKey) => withItem(itemId, async (item) => openEditor(item, occKey)),
+    };
+
     const tick = async () => {
       if (cancelled || ticking.current) return;
       ticking.current = true;
@@ -127,7 +165,7 @@ export function ReminderRuntime() {
             `${scheduled.occKey}::${scheduled.reminder.id}`,
             scheduled.occKey,
             'info',
-            { notifyEnabled },
+            { notifyEnabled, reminderActions },
           );
           if (!delivered) undelivered = true;
         }

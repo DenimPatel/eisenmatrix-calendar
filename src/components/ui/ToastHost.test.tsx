@@ -95,3 +95,33 @@ describe('ToastHost pause', () => {
     expect(useUiStore.getState().toasts).toHaveLength(1);
   });
 });
+
+describe('ToastHost reminder actions', () => {
+  const buttons = (el: HTMLElement) =>
+    [...el.querySelectorAll('button')].filter(
+      (b) => b.getAttribute('aria-label') !== 'Dismiss notification',
+    ) as HTMLButtonElement[];
+
+  it('renders labelled Snooze/Done/Open buttons with no icon and dismisses on click', async () => {
+    const mounted = await mountHost();
+    const calls: string[] = [];
+    await act(async () =>
+      useUiStore.getState().pushToast({
+        message: 'Standup — 09:00 · 2024-06-10',
+        tone: 'info',
+        duration: 8000,
+        actions: ['Snooze 10m', 'Snooze 1h', 'Done', 'Open'].map((label) => ({
+          label,
+          onAction: () => void calls.push(label),
+        })),
+      }),
+    );
+    const acts = buttons(mounted.toast());
+    expect(acts.map((b) => b.textContent)).toEqual(['Snooze 10m', 'Snooze 1h', 'Done', 'Open']);
+    expect(acts.every((b) => !b.querySelector('svg'))).toBe(true);
+    await act(async () => acts[1].click());
+    expect(calls).toEqual(['Snooze 1h']);
+    expect(useUiStore.getState().toasts).toEqual([]);
+    await mounted.unmount();
+  });
+});

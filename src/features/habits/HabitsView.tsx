@@ -8,7 +8,11 @@ import { Badge } from '@/components/ui/Badge';
 import { createItem } from '@/domain/itemFactory';
 import { expandOccurrences } from '@/domain/recurrence';
 import { habitStreak } from '@/domain/stats';
-import { toggleHabitOccurrence, toggleHabitOccurrenceOn } from '@/domain/itemActions';
+import {
+  restHabitOccurrences,
+  toggleHabitOccurrence,
+  toggleHabitOccurrenceOn,
+} from '@/domain/itemActions';
 import {
   addDays,
   endOfDay,
@@ -36,6 +40,8 @@ function intensityClass(intensity: number): string {
 
 const INTENSITY_LEVELS = [0, 1, 2, 3, 4] as const;
 
+const RESTED_CLASS = 'bg-amber-200 dark:bg-amber-800';
+
 function HeatmapLegend() {
   return (
     <div className="mt-2 flex items-center gap-1.5 text-[10px] text-muted">
@@ -47,6 +53,8 @@ function HeatmapLegend() {
       </div>
       <span>More</span>
       <span className="ml-1">0&ndash;4+ completions per day</span>
+      <div className={cn('ml-2 h-3.5 w-3.5 rounded-sm', RESTED_CLASS)} aria-hidden="true" />
+      <span>Rested (planned)</span>
     </div>
   );
 }
@@ -91,10 +99,24 @@ export function HabitsView() {
             doneByDay.set(occ.occKey, (doneByDay.get(occ.occKey) ?? 0) + 1);
           }
         }
+        const excepted = new Set(habit.recurrence?.exceptions ?? []);
+        const rested = new Set(
+          excepted.size && habit.recurrence
+            ? expandOccurrences(
+                { ...habit, recurrence: { ...habit.recurrence, exceptions: [] } },
+                windowStart,
+                windowEnd,
+              )
+                .map((occ) => occ.occKey)
+                .filter((key) => excepted.has(key))
+            : [],
+        );
         return {
           habit,
           doneByDay,
           scheduled: new Set(occurrences.map((occ) => occ.occKey)),
+          rested,
+          restedToday: rested.has(today),
           streak: habitStreak(habit),
           scheduledToday: occurrences.some((occ) => occ.occKey === today),
         };
@@ -152,7 +174,9 @@ export function HabitsView() {
         />
       ) : (
         <div className="space-y-4">
-          {habitData.map(({ habit, doneByDay, scheduled, streak, scheduledToday }) => {
+          {habitData.map((row) => {
+            const { habit, doneByDay, scheduled, rested, restedToday, streak, scheduledToday } =
+              row;
             const doneToday = (doneByDay.get(today) ?? 0) >= Math.max(1, habit.data.target.count);
             return (
               <div key={habit.id} className="card p-4">
@@ -192,11 +216,28 @@ export function HabitsView() {
                       <div className="text-xs text-muted">
                         {habit.data.target.count}× per {habit.data.target.per}
                         {habit.data.unit ? ` · ${habit.data.unit}` : ''}
-                        {!scheduledToday ? ' · Not scheduled today' : ''}
+                        {restedToday
+                          ? ' · Rested today'
+                          : !scheduledToday
+                            ? ' · Not scheduled today'
+                            : ''}
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={!scheduledToday || doneToday}
+                      aria-label={
+                        restedToday
+                          ? `Rested today: ${habit.title || 'habit'}`
+                          : `Rest ${habit.title || 'habit'} for today`
+                      }
+                      onClick={() => void restHabitOccurrences(habit, [today])}
+                    >
+                      {restedToday ? 'Rested today' : 'Rest today'}
+                    </Button>
                     <Badge tone="warning">
                       <Flame size={11} /> {streak.current} {streakUnit(habit.recurrence?.freq)}{' '}
                       streak
@@ -225,6 +266,15 @@ export function HabitsView() {
                       {days.map((day) => {
                         const key = formatISODate(day);
                         const count = doneByDay.get(key) ?? 0;
+                        if (rested.has(key)) {
+                          return (
+                            <div
+                              key={key}
+                              title={`${key}: rested`}
+                              className={cn('h-3.5 w-3.5 rounded-sm', RESTED_CLASS)}
+                            />
+                          );
+                        }
                         const actionable =
                           scheduled.has(key) && key >= backfillFrom && key <= today;
                         if (!actionable) {
@@ -282,7 +332,11 @@ export function HabitsView() {
                             <th scope="row">{label}</th>
                             {weekStarts.map((_, week) => {
                               const key = formatISODate(days[week * 7 + row]);
-                              return <td key={key}>{doneByDay.get(key) ?? 0}</td>;
+                              return (
+                                <td key={key}>
+                                  {rested.has(key) ? 'rested' : (doneByDay.get(key) ?? 0)}
+                                </td>
+                              );
                             })}
                           </tr>
                         ))}

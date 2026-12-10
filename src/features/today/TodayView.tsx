@@ -8,7 +8,10 @@ import {
   startOfDay,
   todayKey,
 } from '@/lib/date';
-import { useItems } from '@/hooks/useData';
+import { useItems, useSetting } from '@/hooks/useData';
+import { settingsRepo } from '@/db/repository';
+import { loadSampleData } from '@/lib/sampleData';
+import { DEFAULT_SETTINGS, type AppSettings } from '@/types';
 import { useOccurrences } from '@/hooks/useOccurrences';
 import { useUiStore } from '@/store/useUiStore';
 import { ItemCard } from '@/features/item/ItemCard';
@@ -29,7 +32,7 @@ import { parseLocalDate } from '@/lib/date';
 import { streakUnit } from '@/lib/labels';
 import { cn } from '@/lib/cn';
 import { formatMoney } from '@/lib/money';
-import { CheckCircle2, ChevronDown, Plus, Sparkles, TriangleAlert } from 'lucide-react';
+import { CheckCircle2, ChevronDown, Plus, Sparkles, TriangleAlert, X } from 'lucide-react';
 import type { BillItem, HabitItem, Item, Occurrence } from '@/types';
 
 const OVERDUE_LIMIT = 6;
@@ -131,8 +134,28 @@ function Section({
 
 export function TodayView() {
   const items = useItems();
+  const allItems = useItems(true);
+  const settings = useSetting<AppSettings>('app', DEFAULT_SETTINGS);
+  const onboardingDismissedAt = settings.onboardingDismissedAt ?? null;
+  const showOnboarding = allItems.length === 0 && onboardingDismissedAt == null;
   const openEditor = useUiStore((s) => s.openEditor);
   const setQuickAddOpen = useUiStore((s) => s.setQuickAddOpen);
+  const pushToast = useUiStore((s) => s.pushToast);
+  const dismissOnboarding = () =>
+    void settingsRepo
+      .merge<AppSettings>('app', { onboardingDismissedAt: Date.now() }, DEFAULT_SETTINGS)
+      .catch(() => undefined);
+  const loadSample = async () => {
+    try {
+      const count = await loadSampleData();
+      await settingsRepo
+        .merge<AppSettings>('app', { onboardingDismissedAt: Date.now() }, DEFAULT_SETTINGS)
+        .catch(() => undefined);
+      pushToast({ message: `Loaded ${count} sample items`, tone: 'success' });
+    } catch {
+      pushToast({ message: 'Sample data failed to load', tone: 'error' });
+    }
+  };
   const [expanded, setExpanded] = useState<Record<CollapsibleSection, boolean>>({
     overdue: false,
     bills: false,
@@ -192,9 +215,11 @@ export function TodayView() {
       todays.filter((o) => o.item.id === habit.id && o.status === 'done').length >=
       Math.max(1, habit.data.target.count),
     scheduledToday: todays.some((o) => o.item.id === habit.id),
+    restedToday: habit.recurrence?.exceptions.includes(todayKey()) ?? false,
   }));
-  const dueHabits = habitRows.filter((row) => row.scheduledToday);
-  const notTodayHabits = habitRows.filter((row) => !row.scheduledToday);
+  const dueHabits = habitRows.filter((row) => row.scheduledToday || row.restedToday);
+  const notTodayHabits = habitRows.filter((row) => !row.scheduledToday && !row.restedToday);
+  const dueTodayCount = dueHabits.filter((row) => row.scheduledToday).length;
   const doneDueToday = dueHabits.filter((row) => row.doneToday).length;
 
   const renderHabit = ({
@@ -202,6 +227,7 @@ export function TodayView() {
     streak,
     doneToday,
     scheduledToday,
+    restedToday,
   }: (typeof habitRows)[number]) => {
     const habitName = habit.title || 'habit';
     return (
@@ -209,7 +235,7 @@ export function TodayView() {
         <button
           type="button"
           disabled={!scheduledToday}
-          title={!scheduledToday ? 'Not scheduled today' : undefined}
+          title={restedToday ? 'Rested today' : !scheduledToday ? 'Not scheduled today' : undefined}
           onClick={() => void toggleHabitOccurrence(habit)}
           className={cn(
             'flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:ring-accent',
@@ -217,11 +243,13 @@ export function TodayView() {
             !scheduledToday && 'cursor-not-allowed opacity-50',
           )}
           aria-label={
-            !scheduledToday
-              ? `Not scheduled today: ${habitName}`
-              : doneToday
-                ? `Undo ${habitName} for today`
-                : `Complete ${habitName} for today`
+            restedToday
+              ? `Rested today: ${habitName}`
+              : !scheduledToday
+                ? `Not scheduled today: ${habitName}`
+                : doneToday
+                  ? `Undo ${habitName} for today`
+                  : `Complete ${habitName} for today`
           }
           aria-pressed={doneToday}
         >
@@ -231,14 +259,18 @@ export function TodayView() {
             strokeWidth={4}
             tone={doneToday ? 'success' : 'accent'}
             decorative
-            label={<span className="text-[10px] font-bold">{doneToday ? '✓' : '0'}</span>}
+            label={
+              <span className="text-[10px] font-bold">
+                {restedToday ? '–' : doneToday ? '✓' : '0'}
+              </span>
+            }
           />
         </button>
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-medium text-fg">{habit.title}</div>
           <div className="text-xs text-muted">
             {streak.current} {streakUnit(habit.recurrence?.freq)} streak · best {streak.best}
-            {!scheduledToday ? ' · Not scheduled today' : ''}
+            {restedToday ? ' · Rested today' : !scheduledToday ? ' · Not scheduled today' : ''}
           </div>
         </div>
         <Button variant="ghost" size="sm" onClick={() => openEditor(habit)}>
@@ -268,6 +300,49 @@ export function TodayView() {
           </Button>
         </div>
       </div>
+
+      {showOnboarding && (
+        <section aria-label="Get started" className="card p-4">
+          <div className="flex items-start justify-between gap-2">
+            <h2 className="text-sm font-semibold text-fg">Get started</h2>
+            <button
+              type="button"
+              aria-label="Dismiss get started checklist"
+              onClick={dismissOnboarding}
+              className="-mr-2 -mt-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-elevated focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <X size={16} />
+            </button>
+          </div>
+          <p className="text-sm text-muted">Welcome — a few quick ways to make this space yours:</p>
+          <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+            <Button
+              variant="primary"
+              size="lg"
+              className="flex-1"
+              onClick={() => openEditor(createItem({ kind: 'task', start: todayKey() }))}
+            >
+              <Plus size={16} /> Create first task
+            </Button>
+            <Button
+              variant="outline"
+              size="lg"
+              className="flex-1"
+              onClick={() => setQuickAddOpen(true)}
+            >
+              <Sparkles size={16} /> Try Quick Add
+            </Button>
+            <Button
+              variant="outline"
+              size="lg"
+              className="flex-1"
+              onClick={() => void loadSample()}
+            >
+              Load sample data
+            </Button>
+          </div>
+        </section>
+      )}
 
       {nextUp && (
         <div className="flex items-center gap-3 rounded-xl border border-accent/30 bg-accent-soft p-3">
@@ -470,7 +545,7 @@ export function TodayView() {
             action={
               <div className="flex items-center gap-2">
                 <span className="text-xs text-muted">
-                  {doneDueToday}/{dueHabits.length} done today
+                  {doneDueToday}/{dueTodayCount} done today
                 </span>
                 <Button variant="ghost" size="sm" onClick={() => setQuickAddOpen(true)}>
                   <Plus size={12} /> Add

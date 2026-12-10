@@ -103,6 +103,47 @@
   }
 }
 
+/* Overlay panels: vh fallback first, then the dynamic-viewport unit so mobile
+   browser chrome does not push the footer (and its Save button) off-screen. */
+.sheet-panel {
+  height: 100%;
+  height: 100dvh;
+}
+
+.dialog-panel {
+  max-height: 92vh;
+  max-height: 92dvh;
+}
+
+/* Coarse-pointer ergonomics (#195): hit areas floor at 44px and form fields get
+   16px text (the iOS focus-zoom threshold). Coarse-only, so desktop density is
+   unchanged. Selectors are deliberately more specific than the Tailwind size
+   utilities so the floors win without !important, which the minifier strips. */
+@media (pointer: coarse) {
+  button.btn,
+  .touch-target,
+  button[role='switch'],
+  button[aria-pressed] {
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+  }
+
+  input[type='checkbox'],
+  input[type='radio'] {
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+  }
+
+  input.input,
+  select.input,
+  textarea.input,
+  input:not([type='checkbox']):not([type='radio']),
+  select,
+  textarea {
+    font-size: 1rem;
+  }
+}
+
 /* thin scrollbars */
 * {
   scrollbar-width: thin;

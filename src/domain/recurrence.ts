@@ -218,6 +218,16 @@ export function resolveOccurrenceStatus(item: Item, occKey: string): ResolvedOcc
   const override = item.recurrence?.overrides?.[occKey];
   const isOverride = override !== undefined;
   const state = item.occurrences[occKey];
+  // A recorded bill payment is the paid state BillsView shows; read it as done on every
+  // card even for rows paid before payments and occurrence state were kept in sync.
+  const payment = item.kind === 'bill' ? item.data?.payments?.[occKey] : undefined;
+  if (payment && state?.status !== 'cancelled') {
+    return {
+      status: 'done',
+      completedAt: state?.completedAt ?? payment.paidAt ?? null,
+      isOverride,
+    };
+  }
   if (state) return { status: state.status, completedAt: state.completedAt, isOverride };
   if (!item.recurrence) return { status: item.status, completedAt: item.completedAt, isOverride };
   if (override?.status) return { status: override.status, completedAt: null, isOverride };

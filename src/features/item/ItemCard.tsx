@@ -23,6 +23,12 @@ export interface ItemCardProps {
   showMeta?: boolean;
   dragDisabled?: boolean;
   className?: string;
+  quadrantSelect?: {
+    currentQuadrantId: string;
+    idPrefix: string;
+    options: Array<{ value: string; label: string }>;
+    onChange: (quadrantId: string) => void;
+  };
   onEdit?: (item: Item, occurrenceKey?: string | null) => void;
 }
 
@@ -37,6 +43,7 @@ export function ItemCard({
   showMeta = true,
   dragDisabled = false,
   className,
+  quadrantSelect,
   onEdit,
 }: ItemCardProps) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
@@ -146,6 +153,44 @@ export function ItemCard({
           )}
         </button>
       </div>
+      {quadrantSelect && (
+        <div
+          className="mt-2 flex items-center gap-2"
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          onKeyDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <label
+            htmlFor={`${quadrantSelect.idPrefix}-quadrant`}
+            className="shrink-0 text-[11px] font-medium text-muted"
+          >
+            Move to quadrant
+          </label>
+          <div className="relative">
+            <select
+              id={`${quadrantSelect.idPrefix}-quadrant`}
+              value={quadrantSelect.currentQuadrantId}
+              onChange={(e) => quadrantSelect.onChange(e.target.value)}
+              className="input h-7 w-auto appearance-none rounded-md border-border bg-surface py-0 pl-2 pr-6 text-[11px] text-fg focus:border-transparent focus:outline-none focus:ring-2 focus:ring-accent"
+            >
+              {quadrantSelect.options.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 right-1.5 flex items-center text-muted"
+            >
+              <svg viewBox="0 0 12 12" className="h-3 w-3 fill-none stroke-current stroke-[1.5]">
+                <path d="M3 4.5l3 3 3-3" />
+              </svg>
+            </span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -7,6 +7,11 @@ export interface Settings {
   value: unknown;
 }
 
+export interface PaletteRecent {
+  itemId: string;
+  at: number;
+}
+
 export interface AppSettings {
   theme: ThemePreference;
   weekStartsOn: 0 | 1;
@@ -30,6 +35,10 @@ export interface AppSettings {
   lastExportAt: number | null;
   /** Epoch ms when the stale-backup nudge was dismissed for the current backup episode. */
   backupNudgeDismissedAt: number | null;
+  /** Epoch ms when the first-run Get Started checklist was dismissed (or sample data loaded). */
+  onboardingDismissedAt: number | null;
+  /** Last-opened items for the command palette, newest first, max 5. Absent in legacy installs. */
+  paletteRecents?: PaletteRecent[];
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -44,6 +53,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   matrixHideDone: true,
   lastExportAt: null,
   backupNudgeDismissedAt: null,
+  onboardingDismissedAt: null,
+  paletteRecents: [],
 };
 
 export interface SettingsKey {

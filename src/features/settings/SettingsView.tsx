@@ -32,7 +32,7 @@ import {
 import { csvToItems, itemsToCSV } from '@/lib/csv';
 import { itemsToICS } from '@/lib/ics';
 import { normalizeItem } from '@/domain/itemFactory';
-import { DEMO_SEED_KEY, buildSampleItems } from '@/lib/sampleData';
+import { buildSampleItems, loadSampleData } from '@/lib/sampleData';
 import {
   LEGACY_MIGRATION_KEY,
   LEGACY_MIGRATION_VERSION,
@@ -353,11 +353,9 @@ export function SettingsView() {
 
   const loadSample = async () => {
     try {
-      const sample = buildSampleItems();
-      await itemRepo.createMany(sample);
-      await settingsRepo.set(DEMO_SEED_KEY, { seededAt: Date.now() });
+      const count = await loadSampleData();
       setConfirmSample(false);
-      pushToast({ message: `Loaded ${sample.length} sample items`, tone: 'success' });
+      pushToast({ message: `Loaded ${count} sample items`, tone: 'success' });
     } catch (error) {
       pushToast({ message: `Sample data failed: ${describeError(error)}`, tone: 'error' });
     }

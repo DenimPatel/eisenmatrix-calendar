@@ -4,6 +4,7 @@ import { db } from '@/db/schema';
 import { reminderFailureRepo, reminderLogRepo } from '@/db/repository';
 import { createItem, normalizeItem } from '@/domain/itemFactory';
 import { expandOccurrences } from '@/domain/recurrence';
+import type { Toast } from '@/store/useUiStore';
 import type { Item } from '@/types';
 import { DIGEST_TAG, deliver, deliverDigest, undeliveredCount } from './delivery';
 import type { AppNotificationOptions } from './notifications';
@@ -23,8 +24,9 @@ const ITEM_ID = 'item-1';
 const DEDUPE_KEY = '2024-06-10::r1';
 const OCC_KEY = '2024-06-10';
 
-const toasts: Array<{ message: string; tone?: string; duration?: number }> = [];
-const record = (toast: { message: string; tone?: string; duration?: number }) => toasts.push(toast);
+type CapturedToast = Omit<Toast, 'id' | 'duration'> & { duration?: number };
+const toasts: CapturedToast[] = [];
+const record = (toast: CapturedToast) => toasts.push(toast);
 
 function item(id: string, kind: Item['kind'] = 'task'): Item {
   return normalizeItem({ ...createItem({ kind, title: `Item ${id}`, start: '2024-06-10' }), id });
@@ -446,5 +448,51 @@ describe('notificationsEnabled gate', () => {
         duration: 10000,
       },
     ]);
+  });
+});
+
+describe('reminder toast actions', () => {
+  const handlers = () => ({
+    snooze: vi.fn(async () => {}),
+    done: vi.fn(async () => {}),
+    open: vi.fn(async () => {}),
+  });
+  const opts = (reminderActions: ReturnType<typeof handlers>) => ({
+    show: async () => false,
+    pushToast: record,
+    isVisible: () => true,
+    notifyEnabled: false,
+    reminderActions,
+  });
+
+  it('attaches labelled actions wired to the occurrence, logged once; snooze re-fires', async () => {
+    const h = handlers();
+    await deliver('Standup', '09:00 · 2024-06-10', ITEM_ID, DEDUPE_KEY, OCC_KEY, 'info', opts(h));
+
+    expect(toasts).toHaveLength(1);
+    const actions = toasts[0].actions!;
+    expect(actions.map((a) => a.label)).toEqual(['Snooze 10m', 'Snooze 1h', 'Done', 'Open']);
+    for (const action of actions) await action.onAction();
+    expect(h.snooze).toHaveBeenCalledWith(ITEM_ID, OCC_KEY, 10);
+    expect(h.snooze).toHaveBeenCalledWith(ITEM_ID, OCC_KEY, 60);
+    expect(h.done).toHaveBeenCalledWith(ITEM_ID, OCC_KEY);
+    expect(h.open).toHaveBeenCalledWith(ITEM_ID, OCC_KEY);
+    // Acting on the toast never records delivery again.
+    expect(await db.reminderLog.count()).toBe(1);
+
+    // The snooze row gets a fresh reminder id, hence a fresh dedupe key that re-fires.
+    await deliver(
+      'Standup',
+      '09:10 · 2024-06-10',
+      ITEM_ID,
+      `${OCC_KEY}::snooze-1`,
+      OCC_KEY,
+      'info',
+      opts(h),
+    );
+    expect(toasts).toHaveLength(2);
+    await deliver('Standup', '09:00 · 2024-06-10', ITEM_ID, DEDUPE_KEY, OCC_KEY, 'info', opts(h));
+    expect(toasts).toHaveLength(2);
+    expect(await db.reminderLog.count()).toBe(2);
   });
 });

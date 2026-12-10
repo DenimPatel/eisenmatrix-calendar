@@ -708,6 +708,7 @@ export function ItemEditorSheet() {
                       #{tag}
                       <button
                         type="button"
+                        className="touch-target -m-1 inline-flex items-center justify-center rounded-full p-1"
                         onClick={() => update({ tags: draft.tags.filter((t) => t !== tag) })}
                         aria-label={`Remove ${tag}`}
                       >

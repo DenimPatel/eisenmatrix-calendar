@@ -1,6 +1,13 @@
 import { create } from 'zustand';
-import type { Item, ItemKind, ItemStatus, ThemePreference } from '@/types';
+import type { AppSettings, Item, ItemKind, ItemStatus, ThemePreference } from '@/types';
+import { DEFAULT_SETTINGS } from '@/types';
+import { itemRepo, settingsRepo } from '@/db/repository';
 import { newId } from '@/lib/id';
+
+export interface ToastAction {
+  label: string;
+  onAction: () => void | Promise<void>;
+}
 
 export interface Toast {
   id: string;
@@ -8,6 +15,7 @@ export interface Toast {
   tone: 'info' | 'success' | 'error';
   actionLabel?: string;
   onAction?: () => void | Promise<void>;
+  actions?: ToastAction[];
   duration: number;
 }
 
@@ -116,6 +124,21 @@ interface ToastTimer {
 
 const toastTimers = new Map<string, ToastTimer>();
 
+/** Best-effort: remember a persisted item as most-recently opened (drafts are skipped). */
+async function recordPaletteRecent(itemId: string): Promise<void> {
+  try {
+    if (!(await itemRepo.get(itemId))) return;
+    const settings = await settingsRepo.get<AppSettings>('app', DEFAULT_SETTINGS);
+    const prev = (Array.isArray(settings.paletteRecents) ? settings.paletteRecents : []).filter(
+      (r) => typeof r?.itemId === 'string' && typeof r?.at === 'number' && r.itemId !== itemId,
+    );
+    const next = [{ itemId, at: Date.now() }, ...prev].slice(0, 5);
+    await settingsRepo.merge<AppSettings>('app', { paletteRecents: next }, DEFAULT_SETTINGS);
+  } catch {
+    return;
+  }
+}
+
 function removeToastTimer(id: string): void {
   const entry = toastTimers.get(id);
   if (entry?.timer) clearTimeout(entry.timer);
@@ -178,8 +201,10 @@ export const useUiStore = create<UiState>((set, get) => ({
     return stack.length > 0 && stack[stack.length - 1] === id;
   },
 
-  openEditor: (item, occurrenceKey = null, splitMode = 'all') =>
-    set({ editor: { open: true, item, occurrenceKey, splitMode } }),
+  openEditor: (item, occurrenceKey = null, splitMode = 'all') => {
+    set({ editor: { open: true, item, occurrenceKey, splitMode } });
+    void recordPaletteRecent(item.id);
+  },
   closeEditor: () =>
     set({ editor: { open: false, item: null, occurrenceKey: null, splitMode: 'all' } }),
 
@@ -190,7 +215,8 @@ export const useUiStore = create<UiState>((set, get) => ({
     const id = newId();
     // Actionable toasts default long; an explicit duration (incl. 0 = sticky) always wins.
     const duration =
-      toast.duration ?? (toast.onAction ? UNDO_TOAST_DURATION_MS : TOAST_DURATION_MS);
+      toast.duration ??
+      (toast.onAction || toast.actions?.length ? UNDO_TOAST_DURATION_MS : TOAST_DURATION_MS);
     const next = [...get().toasts, { ...toast, id, duration }];
     // Oldest-first cap on the visible stack only; the undo stack keeps its entries.
     for (const evicted of next.splice(0, Math.max(0, next.length - MAX_VISIBLE_TOASTS))) {

@@ -23,6 +23,8 @@ export function completionStats(occurrences: Occurrence[]): CompletionStats {
 }
 
 export function itemCompletionStats(item: Item, from: Date, to: Date): CompletionStats {
+  // Rested days are recurrence exceptions, which expansion drops, so they never
+  // enter the denominator (rest == editor skip here; see habitStreak).
   return completionStats(expandOccurrences(item, from, to));
 }
 
@@ -64,6 +66,33 @@ export function habitStreak(item: Item, today = new Date()): StreakResult {
     if (!lastAt || occ.occKey > lastAt) lastAt = occ.occKey;
   }
 
+  // Rest and editor skip share storage: occKeys in `recurrence.exceptions`
+  // (no separate rest marker), so both freeze a habit streak identically —
+  // the Habits rest action is just the habit-specific entry point. A period
+  // freezes only when every scheduled occurrence in it is excepted.
+  const restedPeriods = new Set<string>();
+  const exceptions = item.recurrence?.exceptions ?? [];
+  if (exceptions.length && item.recurrence) {
+    const excepted = new Set(exceptions);
+    const scheduledByPeriod = new Map<string, { total: number; rested: number }>();
+    const scheduled = expandOccurrences(
+      { ...item, recurrence: { ...item.recurrence, exceptions: [] } },
+      addDays(earliest, -7),
+      today,
+    );
+    for (const occ of scheduled) {
+      const key = formatISODate(periodStart(occ.date, per, weekStartsOn));
+      const entry = scheduledByPeriod.get(key) ?? { total: 0, rested: 0 };
+      entry.total++;
+      if (excepted.has(occ.occKey)) entry.rested++;
+      scheduledByPeriod.set(key, entry);
+    }
+    for (const [key, entry] of scheduledByPeriod) {
+      if (entry.total > 0 && entry.rested === entry.total) restedPeriods.add(key);
+    }
+  }
+  const rested = (key: string) => restedPeriods.has(key);
+
   const complete = (key: string) => (doneByPeriod.get(key) ?? 0) >= targetCount;
 
   // Current streak: walk backwards from the current period. An incomplete
@@ -75,6 +104,8 @@ export function habitStreak(item: Item, today = new Date()): StreakResult {
     const key = formatISODate(cursor);
     if (complete(key)) {
       current++;
+    } else if (rested(key)) {
+      // Fully rested period: frozen — neither incremented nor broken.
     } else if (isCurrentPeriod) {
       // allow grace for the in-progress period
     } else {
@@ -100,6 +131,8 @@ export function habitStreak(item: Item, today = new Date()): StreakResult {
         if (complete(formatISODate(cursor))) {
           run++;
           if (run > best) best = run;
+        } else if (rested(formatISODate(cursor))) {
+          // Frozen run across a fully rested period: keep, don't grow.
         } else {
           run = 0;
         }

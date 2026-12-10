@@ -317,6 +317,8 @@ describe('BillsView recorded payment amounts (#155)', () => {
       'partly paid row',
     );
     expect((await paymentOf(partial.id, key))?.amount).toBe(40);
+    // The same payment marks the calendar occurrence done, so its card reads checked (#161).
+    expect((await itemRepo.get(partial.id))?.occurrences[key]).toMatchObject({ status: 'done' });
     const autoToggle = await waitForPaidToggle(mounted.host, 'Confirm autopay');
     await act(async () => autoToggle.click());
     await waitForPaymentEditor(mounted.host);

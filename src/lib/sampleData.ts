@@ -122,6 +122,14 @@ export function isDemoRequest(url: string): boolean {
   return /[?&#]demo=1(?:&|#|$)/.test(url);
 }
 
+/** Loads sample items (stable demo IDs replace on repeat) and marks the seed. Returns count. */
+export async function loadSampleData(): Promise<number> {
+  const sample = buildSampleItems();
+  await itemRepo.createMany(sample);
+  await settingsRepo.set(DEMO_SEED_KEY, { seededAt: Date.now() });
+  return sample.length;
+}
+
 /**
  * Seeds sample data once for `?demo=1` links: only when the guard flag is
  * unset and no items exist, so real data is never overwritten. Stable IDs
@@ -134,7 +142,6 @@ export async function maybeSeedDemo(searchOrUrl?: string): Promise<boolean> {
   if (!isDemoRequest(url)) return false;
   if (await settingsRepo.get(DEMO_SEED_KEY, null)) return false;
   if ((await itemRepo.count()) > 0) return false;
-  await itemRepo.createMany(buildSampleItems());
-  await settingsRepo.set(DEMO_SEED_KEY, { seededAt: Date.now() });
+  await loadSampleData();
   return true;
 }

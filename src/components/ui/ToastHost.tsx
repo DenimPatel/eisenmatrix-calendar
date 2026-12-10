@@ -40,6 +40,7 @@ export function ToastHost() {
           onBlur={() => resumeToast(toast.id)}
           className={cn(
             'pointer-events-auto flex items-center gap-3 rounded-xl border border-border bg-surface p-3 shadow-lg animate-slide-up',
+            toast.actions?.length ? 'flex-wrap' : undefined,
           )}
         >
           <span
@@ -68,17 +69,34 @@ export function ToastHost() {
                 void toast.onAction?.();
                 dismissToast(toast.id);
               }}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-accent hover:bg-accent-soft"
+              className="touch-target inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-accent hover:bg-accent-soft"
             >
               <Undo2 size={12} />
               {toast.actionLabel}
             </button>
           )}
+          {toast.actions && toast.actions.length > 0 && (
+            <span className="flex basis-full flex-wrap items-center gap-1 pl-[30px]">
+              {toast.actions.map((action) => (
+                <button
+                  key={action.label}
+                  type="button"
+                  onClick={() => {
+                    void action.onAction();
+                    dismissToast(toast.id);
+                  }}
+                  className="touch-target rounded-md px-2 py-1 text-xs font-semibold text-accent hover:bg-accent-soft"
+                >
+                  {action.label}
+                </button>
+              ))}
+            </span>
+          )}
           <button
             type="button"
             onClick={() => dismissToast(toast.id)}
             aria-label="Dismiss notification"
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted hover:text-fg"
+            className="touch-target flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted hover:text-fg"
           >
             <X size={14} />
           </button>
