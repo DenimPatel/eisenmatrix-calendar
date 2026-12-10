@@ -4,6 +4,7 @@ import type {
   Item,
   ItemKind,
   ItemStatus,
+  Priority,
   TextSizePreference,
   ThemePreference,
 } from '@/types';
@@ -49,8 +50,10 @@ export interface Filters {
   search: string;
   kinds: ItemKind[];
   statuses: ItemStatus[];
+  priorities: Priority[];
   listId: string | null;
   tags: string[];
+  datePreset: 'overdue' | 'today' | 'week' | 'nodate' | null;
 }
 
 export interface OverlayState {
@@ -109,8 +112,10 @@ export const DEFAULT_FILTERS: Filters = {
   search: '',
   kinds: [],
   statuses: [],
+  priorities: [],
   listId: null,
   tags: [],
+  datePreset: null,
 };
 
 /** Any modal layer that owns the screen; global shortcuts must stand down while one is up. */

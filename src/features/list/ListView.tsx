@@ -10,7 +10,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useItems, useLists } from '@/hooks/useData';
-import { useUiStore } from '@/store/useUiStore';
+import { useUiStore, type Filters } from '@/store/useUiStore';
 import { Droppable } from '@/features/shell/Droppable';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
@@ -30,12 +30,26 @@ import {
 import { listRepo } from '@/db/repository';
 import { newId } from '@/lib/id';
 import { quadrantOf, priorityScore } from '@/domain/eisenhower';
-import { ITEM_KIND_LABELS, ITEM_STATUS_LABELS, statusClasses } from '@/lib/labels';
-import { formatISODate } from '@/lib/date';
+import { countActiveFilters, matchesFilters } from '@/domain/filters';
+import { ITEM_KIND_LABELS, ITEM_STATUS_LABELS, PRIORITY_LABELS, statusClasses } from '@/lib/labels';
+import { formatISODate, todayKey } from '@/lib/date';
 import { cn } from '@/lib/cn';
-import type { Item, ItemStatus, List } from '@/types';
+import type { Item, List } from '@/types';
 
 type SortKey = 'date' | 'priority' | 'title' | 'created' | 'archived';
+type DimKey = 'kinds' | 'statuses' | 'priorities';
+const DIMS: { key: DimKey; label: string; noun: string; labels: Record<string, string> }[] = [
+  { key: 'kinds', label: 'Kinds', noun: 'kind', labels: ITEM_KIND_LABELS },
+  { key: 'statuses', label: 'Status', noun: 'status', labels: ITEM_STATUS_LABELS },
+  { key: 'priorities', label: 'Priority', noun: 'priority', labels: PRIORITY_LABELS },
+];
+const DATE_PRESETS: { value: Filters['datePreset']; label: string }[] = [
+  { value: null, label: 'Any date' },
+  { value: 'overdue', label: 'Overdue' },
+  { value: 'today', label: 'Today' },
+  { value: 'week', label: 'This week' },
+  { value: 'nodate', label: 'No date' },
+];
 
 /**
  * Shared desktop track template for the header row and every body row so the two grids stay
@@ -59,9 +73,11 @@ export function ListView() {
   const [hideCompleted, setHideCompleted] = useState(false);
   const [inlineOpen, setInlineOpen] = useState(false);
   const [inlineDraft, setInlineDraft] = useState('');
+  const [tagDraft, setTagDraft] = useState('');
   const inlineInputRef = useRef<HTMLInputElement>(null);
 
   const activeListId = filters.listId;
+  const today = todayKey();
 
   const filteredAll = useMemo(() => {
     const search = filters.search.toLowerCase();
@@ -69,8 +85,7 @@ export function ListView() {
       if (showArchived ? !item.archivedAt : !!item.archivedAt) return false;
       if (activeListId === 'inbox' && item.listId) return false;
       if (activeListId && activeListId !== 'inbox' && item.listId !== activeListId) return false;
-      if (filters.kinds.length && !filters.kinds.includes(item.kind)) return false;
-      if (filters.statuses.length && !filters.statuses.includes(item.status)) return false;
+      if (!matchesFilters(item, filters, undefined, today)) return false;
       if (
         search &&
         !`${item.title} ${item.notes} ${item.tags.join(' ')}`.toLowerCase().includes(search)
@@ -89,7 +104,7 @@ export function ListView() {
       return sortAsc ? comparison : -comparison;
     });
     return result;
-  }, [items, filters, activeListId, sortKey, sortAsc, showArchived]);
+  }, [items, filters, activeListId, sortKey, sortAsc, showArchived, today]);
 
   // Hide-completed is main-view only: archived rows stay visible even when it is on.
   const filtered =
@@ -121,7 +136,7 @@ export function ListView() {
   // so the bulk bar can never act on items hidden by the current filters.
   useEffect(() => {
     setSelection(new Set());
-  }, [activeListId, filters.search, filters.kinds, filters.statuses, filters.tags, showArchived]);
+  }, [filters, activeListId, showArchived]);
 
   // Bulk counts/ops use visible rows only, so a selected done item hidden by hide-completed is not counted.
   const selectedItems = filtered.filter((i) => selection.has(i.id));
@@ -171,12 +186,45 @@ export function ListView() {
 
   const allSelected = filtered.length > 0 && filtered.every((i) => selection.has(i.id));
 
+  const activeCount = countActiveFilters(filters);
   const hasActiveFilter =
-    filters.search.trim() !== '' ||
-    filters.kinds.length > 0 ||
-    filters.statuses.length > 0 ||
-    filters.listId !== null ||
-    filters.tags.length > 0;
+    filters.search.trim() !== '' || filters.listId !== null || activeCount > 0;
+
+  const toggleDim = (key: DimKey, value: string) => {
+    const cur = filters[key] as string[];
+    setFilters({
+      [key]: cur.includes(value) ? cur.filter((v) => v !== value) : [...cur, value],
+    } as Partial<Filters>);
+  };
+  const clearAllFilters = () =>
+    setFilters({ kinds: [], statuses: [], priorities: [], tags: [], datePreset: null });
+  const addTag = () => {
+    const tag = tagDraft.trim().replace(/^#/, '');
+    if (!tag || filters.tags.includes(tag)) return;
+    setFilters({ tags: [...filters.tags, tag] });
+    setTagDraft('');
+  };
+  const chips: { label: string; clear: () => void }[] = [
+    ...DIMS.flatMap((d) =>
+      (filters[d.key] as string[]).map((v) => ({
+        label: d.labels[v] ?? v,
+        clear: () => toggleDim(d.key, v),
+      })),
+    ),
+    ...filters.tags.map((t) => ({
+      label: `#${t}`,
+      clear: () => setFilters({ tags: filters.tags.filter((x) => x !== t) }),
+    })),
+    ...(filters.datePreset
+      ? [
+          {
+            label:
+              DATE_PRESETS.find((p) => p.value === filters.datePreset)?.label ?? filters.datePreset,
+            clear: () => setFilters({ datePreset: null }),
+          },
+        ]
+      : []),
+  ];
 
   const createFirstItem = () =>
     openEditor(createItem({ kind: 'task', start: formatISODate(new Date()) }));
@@ -282,34 +330,9 @@ export function ListView() {
               onChange={(e) => setFilters({ search: e.target.value })}
             />
           </div>
-          <Select
-            className="w-auto"
-            aria-label="Filter by kind"
-            value={filters.kinds.length === 1 ? filters.kinds[0] : 'all'}
-            onChange={(e) =>
-              setFilters({
-                kinds: e.target.value === 'all' ? [] : [e.target.value as Item['kind']],
-              })
-            }
-            options={[
-              { value: 'all', label: 'All kinds' },
-              ...Object.entries(ITEM_KIND_LABELS).map(([v, l]) => ({ value: v, label: l })),
-            ]}
-          />
-          <Select
-            className="w-auto"
-            aria-label="Filter by status"
-            value={filters.statuses.length === 1 ? filters.statuses[0] : 'all'}
-            onChange={(e) =>
-              setFilters({
-                statuses: e.target.value === 'all' ? [] : [e.target.value as ItemStatus],
-              })
-            }
-            options={[
-              { value: 'all', label: 'All statuses' },
-              ...Object.entries(ITEM_STATUS_LABELS).map(([v, l]) => ({ value: v, label: l })),
-            ]}
-          />
+          <span className="text-xs text-muted" aria-live="polite">
+            {filteredAll.length} of {liveItems.length} items
+          </span>
           <label className="flex items-center gap-1.5 text-xs text-muted">
             <Checkbox
               checked={showArchived}
@@ -336,6 +359,91 @@ export function ListView() {
             <Plus size={14} /> Add
           </Button>
         </div>
+
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border px-3 py-2">
+          {DIMS.map((dim) => (
+            <span key={dim.key} className="flex flex-wrap items-center gap-1">
+              <span className="text-xs font-semibold text-muted">{dim.label}</span>
+              {Object.entries(dim.labels).map(([value, label]) => {
+                const on = (filters[dim.key] as string[]).includes(value);
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={on}
+                    aria-label={`Filter by ${dim.noun} ${label}`}
+                    onClick={() => toggleDim(dim.key, value)}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium',
+                      on
+                        ? 'border-accent bg-accent text-accent-fg'
+                        : 'border-border text-muted hover:text-fg',
+                    )}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </span>
+          ))}
+          <span className="flex items-center gap-1">
+            <span className="text-xs font-semibold text-muted">Date</span>
+            <span className="flex rounded-lg border border-border p-0.5">
+              {DATE_PRESETS.map((p) => (
+                <button
+                  key={p.label}
+                  type="button"
+                  aria-pressed={filters.datePreset === p.value}
+                  onClick={() => setFilters({ datePreset: p.value })}
+                  className={cn(
+                    'rounded-md px-2 py-0.5 text-xs font-medium',
+                    filters.datePreset === p.value
+                      ? 'bg-accent text-accent-fg'
+                      : 'text-muted hover:text-fg',
+                  )}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </span>
+          </span>
+          <input
+            className="input h-7 w-28 text-xs"
+            placeholder="Tag…"
+            aria-label="Filter by tag"
+            value={tagDraft}
+            onChange={(e) => setTagDraft(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && addTag()}
+          />
+          <Button variant="ghost" size="sm" onClick={addTag}>
+            Add tag
+          </Button>
+        </div>
+
+        {chips.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1 border-b border-border px-3 py-2">
+            <span className="text-xs text-muted">{chips.length} active filter(s)</span>
+            {chips.map((c) => (
+              <span
+                key={c.label}
+                className="inline-flex items-center gap-1 rounded-full border border-accent bg-accent-soft px-2 py-0.5 text-xs"
+              >
+                {c.label}
+                <button
+                  type="button"
+                  aria-label={`Clear filter ${c.label}`}
+                  onClick={c.clear}
+                  className="font-bold text-accent"
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+            <Button variant="ghost" size="sm" onClick={clearAllFilters}>
+              Clear all
+            </Button>
+          </div>
+        )}
 
         {selectedItems.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 border-b border-border bg-accent-soft px-3 py-2 text-sm">
@@ -591,8 +699,10 @@ export function ListView() {
                           search: '',
                           kinds: [],
                           statuses: [],
+                          priorities: [],
                           listId: null,
                           tags: [],
+                          datePreset: null,
                         })
                       }
                     >
