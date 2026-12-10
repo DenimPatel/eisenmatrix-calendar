@@ -115,6 +115,31 @@ async function typeInto(input: HTMLInputElement, text: string): Promise<void> {
   });
 }
 
+async function typeIntoField(field: HTMLTextAreaElement, text: string): Promise<void> {
+  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+  await act(async () => {
+    setValue.call(field, text);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+async function submitTextarea(field: HTMLTextAreaElement): Promise<void> {
+  await act(async () => {
+    field.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }),
+    );
+  });
+  for (let attempt = 0; attempt < 200; attempt++) {
+    await act(async () => new Promise((r) => setTimeout(r, 5)));
+    if (useUiStore.getState().toasts.length || useUiStore.getState().undoStack.length) return;
+  }
+}
+
+const rowsOf = (all: Awaited<ReturnType<typeof itemRepo.all>>) =>
+  all.filter((i) => i.kind === 'shopping');
+const addField = (host: HTMLElement) =>
+  host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Add shopping item"]')!;
+
 beforeEach(async () => {
   await db.items.clear();
   await db.lists.clear();
@@ -220,7 +245,7 @@ describe('ShoppingView clear purchased undo', () => {
     );
 
     const mounted = await mountShopping();
-    await waitForText(mounted.host, 'Milk');
+    await waitForText(mounted.host, 'Purchased (2)');
 
     await act(async () => {
       buttonByText(mounted.host, 'Clear purchased')!.click();
@@ -237,7 +262,7 @@ describe('ShoppingView clear purchased undo', () => {
       await toast!.onAction?.();
     });
 
-    await waitForText(mounted.host, 'Milk');
+    await waitForText(mounted.host, 'Purchased (2)');
     expect((await itemRepo.all()).map((i) => i.title).sort()).toEqual(['Bread', 'Eggs', 'Milk']);
 
     await unmount(mounted);
@@ -275,6 +300,50 @@ describe('ShoppingView clear purchased undo', () => {
 });
 
 describe('ShoppingView inline add merge', () => {
+  it('parses "milk 2L", previews paste count, one Undo removes dup-merged batch', async () => {
+    const mounted = await mountShopping();
+    const field = addField(mounted.host);
+    await typeIntoField(field, 'milk 2L');
+    await submitTextarea(field);
+    await waitForText(mounted.host, 'Milk');
+    const single = rowsOf(await itemRepo.all())[0];
+    expect(single.kind === 'shopping' && single.data).toMatchObject({ quantity: 2, unit: 'l' });
+    await typeIntoField(field, 'milk 2L\nEggs\nmilk 1L #groceries');
+    expect(mounted.host.textContent).toContain('3 items ready');
+    expect(mounted.host.textContent).toContain('Add 3 items');
+    await submitTextarea(field);
+    await waitForText(mounted.host, 'Eggs');
+    const rows = rowsOf(await itemRepo.all()).filter((r) => ['Milk', 'Eggs'].includes(r.title));
+    expect(rows).toHaveLength(2);
+    const milk = rows.find((r) => r.title === 'Milk')!;
+    expect(milk.kind === 'shopping' && milk.data).toMatchObject({ quantity: 5, unit: 'l' });
+    expect(milk.tags).toEqual([]);
+    expect(useUiStore.getState().undoStack).toHaveLength(2);
+    await act(async () => void (await useUiStore.getState().undo()));
+    const after = rowsOf(await itemRepo.all()).filter((r) => ['Milk', 'Eggs'].includes(r.title));
+    expect(after).toHaveLength(1);
+    expect(after[0].kind === 'shopping' && after[0].data.quantity).toBe(2);
+    await unmount(mounted);
+  });
+
+  it('reports a failing line and commits nothing so the batch stays fixable', async () => {
+    const mounted = await mountShopping();
+    const field = addField(mounted.host);
+    await typeIntoField(field, 'Eggs\n2L');
+    expect(mounted.host.textContent).toContain('Line 2');
+    expect(mounted.host.textContent).toContain('2L');
+    const add = Array.from(mounted.host.querySelectorAll('button')).find((b) =>
+      b.textContent?.trim().startsWith('Add'),
+    )!;
+    expect(add.disabled).toBe(true);
+    await submitTextarea(field);
+    expect((await itemRepo.all()).filter((i) => i.kind === 'shopping')).toHaveLength(0);
+    expect(useUiStore.getState().undoStack).toHaveLength(0);
+    expect(useUiStore.getState().toasts.some((t) => t.tone === 'error')).toBe(true);
+    expect(field.value).toBe('Eggs\n2L');
+    await unmount(mounted);
+  });
+
   it('merges a normalized duplicate inline add and shows Undo', async () => {
     await db.lists.put({
       id: 'l1',
@@ -297,13 +366,9 @@ describe('ShoppingView inline add merge', () => {
     );
     const mounted = await mountShopping();
     await waitForText(mounted.host, 'Milk');
-    const input = mounted.host.querySelector(
-      'input[aria-label="Add shopping item"]',
-    ) as HTMLInputElement;
-    await typeInto(input, '  milk ');
-    await act(async () => {
-      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    });
+    const input = addField(mounted.host);
+    await typeIntoField(input, '  milk ');
+    await submitTextarea(input);
     await waitFor(
       () => (mounted.host.textContent ?? '').includes('2'),
       'merged quantity did not render',
@@ -373,6 +438,97 @@ describe('ShoppingView inline quantity stepper', () => {
   });
 });
 
+const heads = (h: HTMLElement) =>
+  Array.from(h.querySelectorAll('section h2')).map((x) => x.textContent?.trim() ?? '');
+const tog = (h: HTMLElement, a: string) =>
+  h.querySelector<HTMLButtonElement>(`button[aria-expanded][aria-label^="Purchased in ${a} "]`)!;
+
+describe('ShoppingView trip mode (#164)', () => {
+  async function seed(title: string, aisle?: string, purchased = false, quantity = 1) {
+    const item = createItem({
+      kind: 'shopping',
+      title,
+      data: { quantity, aisle, purchased, unit: 'L' },
+    });
+    await itemRepo.create(item);
+    return item;
+  }
+  it('presets first, unknown after, Uncategorised last', async () => {
+    await Promise.all([
+      seed('Apples', 'Produce'),
+      seed('Milk', 'Dairy'),
+      seed('Bleach', 'Household'),
+      seed('Wrench', 'Hardware'),
+      seed('Misc'),
+    ]);
+    const m = await mountShopping();
+    await waitForText(m.host, 'Apples');
+    await waitFor(() => heads(m.host).length === 5, 'sections');
+    expect(heads(m.host)).toEqual(['Produce', 'Dairy', 'Household', 'Hardware', 'Uncategorised']);
+    await unmount(m);
+  });
+  it('purchased sink collapsed; expand shows Add-again before Clear; copy keeps qty', async () => {
+    const milk = await seed('Milk', 'Dairy', true, 2);
+    await seed('Cheese', 'Dairy');
+    const m = await mountShopping();
+    await waitForText(m.host, 'Cheese');
+    const t = tog(m.host, 'Dairy');
+    expect(t.getAttribute('aria-expanded')).toBe('false');
+    expect(buttonByLabel(m.host, 'Add again Milk')).toBeUndefined();
+    await act(async () => {
+      t.click();
+    });
+    const again = buttonByLabel(m.host, 'Add again Milk')!;
+    const btns = Array.from(m.host.querySelectorAll('button'));
+    expect(btns.indexOf(again)).toBeLessThan(
+      btns.findLastIndex((b) => b.textContent?.trim() === 'Clear purchased'),
+    );
+    await act(async () => {
+      again.click();
+    });
+    const rows = (await itemRepo.all()).filter((i) => i.kind === 'shopping' && i.title === 'Milk');
+    expect(rows).toHaveLength(2);
+    const orig = rows.find((r) => r.id === milk.id)!;
+    const copy = rows.find((r) => r.id !== milk.id)!;
+    expect(orig.kind === 'shopping' && orig.data.purchased).toBe(true);
+    expect(copy.kind === 'shopping' && copy.data).toMatchObject({
+      purchased: false,
+      quantity: 2,
+      unit: 'L',
+    });
+    await unmount(m);
+  });
+  it('search title+aisle, honest counts, clear restores', async () => {
+    await Promise.all([
+      seed('Milk', 'Dairy'),
+      seed('Apples', 'Produce'),
+      seed('Bread', 'Bakery', true),
+    ]);
+    const m = await mountShopping();
+    await waitForText(m.host, 'Apples');
+    await waitFor(() => (m.host.textContent ?? '').includes('1/3 purchased'), 'counts');
+    await typeInto(
+      m.host.querySelector<HTMLInputElement>('input[aria-label="Search shopping items"]')!,
+      'dairy',
+    );
+    await waitFor(() => (m.host.textContent ?? '').includes('0/1 purchased · 3 total'), 'filtered');
+    expect(m.host.textContent).toContain('Milk');
+    expect(m.host.textContent).not.toContain('Apples');
+    await typeInto(
+      m.host.querySelector<HTMLInputElement>('input[aria-label="Search shopping items"]')!,
+      'app',
+    );
+    await waitFor(() => (m.host.textContent ?? '').includes('0/1 purchased · 3 total'), 'title');
+    expect(m.host.textContent).toContain('Apples');
+    await act(async () => {
+      buttonByLabel(m.host, 'Clear search')!.click();
+    });
+    await waitFor(() => (m.host.textContent ?? '').includes('1/3 purchased'), 'restored');
+    expect(m.host.textContent).toContain('Purchased (1)');
+    await unmount(m);
+  });
+});
+
 describe('ShoppingView purchase undo toast (#174)', () => {
   it('shows Undo on purchase and unpurchase, and the toast restores the prior state', async () => {
     const milk = createItem({
@@ -399,6 +555,11 @@ describe('ShoppingView purchase undo toast (#174)', () => {
     const stored = (await itemRepo.get(milk.id))!;
     expect(stored.kind === 'shopping' && stored.data.purchased).toBe(true);
 
+    // Purchased row sinks collapsed (#164); expand the sink to unpurchase.
+    await waitFor(() => tog(mounted.host, 'Uncategorised') !== undefined, 'sink');
+    await act(async () => {
+      tog(mounted.host, 'Uncategorised').click();
+    });
     await act(async () => {
       box().click();
     });

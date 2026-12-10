@@ -43,6 +43,8 @@ import {
   type AppSettings,
   type Item,
   type List,
+  type NotificationPreviewLevel,
+  type TextSizePreference,
   type ThemePreference,
 } from '@/types';
 import { traceFailure } from '@/lib/failureTrace';
@@ -119,6 +121,8 @@ export function SettingsView() {
   );
   const theme = useUiStore((s) => s.theme);
   const setTheme = useUiStore((s) => s.setTheme);
+  const textSize = useUiStore((s) => s.textSize);
+  const setTextSize = useUiStore((s) => s.setTextSize);
   const pushToast = useUiStore((s) => s.pushToast);
   const setHelpOpen = useUiStore((s) => s.setHelpOpen);
   const [strategy, setStrategy] = useState<ImportStrategy>('skip');
@@ -454,6 +458,19 @@ export function SettingsView() {
           </div>
         </Field>
         <div className="mt-3">
+          <Field label="Text size">
+            <Select
+              value={textSize}
+              onChange={(e) => setTextSize(e.target.value as TextSizePreference)}
+              options={[
+                { value: 'normal', label: 'Normal' },
+                { value: 'large', label: 'Large' },
+                { value: 'xl', label: 'Extra-large' },
+              ]}
+            />
+          </Field>
+        </div>
+        <div className="mt-3">
           <Field label="Default view">
             <Select
               value={resolveDefaultView(settings.defaultView).slice(1)}
@@ -520,6 +537,56 @@ export function SettingsView() {
             />
           </div>
         </div>
+        <Field label="Quiet hours">
+          <div className="flex items-center gap-2">
+            <input
+              type="time"
+              className="input w-36"
+              aria-label="Quiet hours start"
+              value={settings.quietHoursStart ?? ''}
+              disabled={settings.quietHoursStart == null}
+              onChange={(e) =>
+                void persist({
+                  quietHoursStart: e.target.value,
+                  quietHoursEnd: settings.quietHoursEnd ?? '07:00',
+                })
+              }
+            />
+            <input
+              type="time"
+              className="input w-36"
+              aria-label="Quiet hours end"
+              value={settings.quietHoursEnd ?? ''}
+              disabled={settings.quietHoursEnd == null}
+              onChange={(e) => void persist({ quietHoursEnd: e.target.value })}
+            />
+            <Toggle
+              checked={settings.quietHoursStart != null}
+              label="Quiet hours"
+              onChange={(on) =>
+                void persist(
+                  on
+                    ? { quietHoursStart: '22:00', quietHoursEnd: '07:00' }
+                    : { quietHoursStart: null, quietHoursEnd: null },
+                )
+              }
+            />
+          </div>
+        </Field>
+        <Field label="Notification preview">
+          <Select
+            aria-label="Notification preview"
+            value={settings.notificationPreview ?? 'full'}
+            onChange={(e) =>
+              void persist({ notificationPreview: e.target.value as NotificationPreviewLevel })
+            }
+            options={[
+              { value: 'full', label: 'Full' },
+              { value: 'title', label: 'Title only' },
+              { value: 'generic', label: 'Generic' },
+            ]}
+          />
+        </Field>
       </section>
 
       <RemindersCentre />

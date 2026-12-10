@@ -1343,3 +1343,66 @@ describe('ItemEditorSheet Add buttons (#193)', () => {
     await mounted.unmount();
   });
 });
+
+describe('ItemEditorSheet Duplicate (#183)', () => {
+  it('duplicates, opens the clone for rename, and discard leaves it undoable', async () => {
+    const item = recurringItem();
+    item.status = 'done';
+    item.completedAt = 99;
+    item.tags = ['work'];
+    item.history = [
+      { id: 'h1', timestamp: 1, field: 'Status', oldValue: 'todo', newValue: 'done', user: 'User' },
+    ];
+    await itemRepo.create(item);
+    const child = createItem({ kind: 'task', title: 'Sub', parentId: item.id });
+    await itemRepo.create(child);
+    useUiStore.getState().openEditor(item, '2026-07-20');
+    const mounted = await mountEditor();
+    await clickButton(mounted.host, 'All occurrences');
+    const dupBtn = [...mounted.host.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Duplicate'),
+    )!;
+    await act(async () => {
+      dupBtn.click();
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    const rows = await itemRepo.all();
+    const clone = rows.find((i) => i.id !== item.id && i.parentId === null)!;
+    expect(clone).toBeDefined();
+    expect(clone.title).toBe('Standup');
+    expect(clone).toMatchObject({ status: 'todo', completedAt: null, tags: ['work'] });
+    expect(clone.history).toEqual([]);
+    expect(clone.occurrences).toEqual({});
+    expect((await itemRepo.children(clone.id)).map((c) => c.title)).toEqual(['Sub']);
+    // Clone is now open in the editor, pristine (discardable via #125 flow).
+    expect(useUiStore.getState().editor.item?.id).toBe(clone.id);
+    expect((mounted.host.querySelector('input.input') as HTMLInputElement).value).toBe('Standup');
+    await tick();
+    await clickButton(mounted.host, 'Cancel');
+    expect(await itemRepo.get(clone.id)).toBeDefined();
+    expect((await itemRepo.get(item.id))!.status).toBe('done');
+    await mounted.unmount();
+  });
+
+  it('disables Duplicate in occurrence scope and enables it for the whole series', async () => {
+    const item = recurringItem();
+    await itemRepo.create(item);
+    useUiStore.getState().openEditor(item, '2026-07-20');
+    const mounted = await mountEditor();
+    const dupBtn = [...mounted.host.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Duplicate'),
+    )!;
+    expect(dupBtn).toBeDefined();
+    expect((dupBtn as HTMLButtonElement).disabled).toBe(true);
+    expect(mounted.host.textContent).toContain('Duplicate is unavailable here');
+    await clickButton(mounted.host, 'All occurrences');
+    expect(
+      (
+        [...mounted.host.querySelectorAll('button')].find((b) =>
+          b.textContent?.includes('Duplicate'),
+        ) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
+    await mounted.unmount();
+  });
+});

@@ -107,6 +107,31 @@ export function priorityBadgeClasses(priority: Priority): string {
     : 'border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-900 dark:bg-sky-950 dark:text-sky-300';
 }
 
+export const AISLE_PRESETS = [
+  'Produce',
+  'Dairy',
+  'Bakery',
+  'Meat & Fish',
+  'Pantry',
+  'Frozen',
+  'Drinks',
+  'Snacks',
+  'Household',
+] as const;
+
+export const UNCATEGORISED_AISLE = 'Uncategorised';
+/** Presets first (walk order), unknown alphabetical after presets, Uncategorised last. */
+export function compareAisles(a: string, b: string): number {
+  const rank = (x: string) =>
+    x === UNCATEGORISED_AISLE
+      ? Infinity
+      : (AISLE_PRESETS as readonly string[]).indexOf(x) === -1
+        ? AISLE_PRESETS.length
+        : (AISLE_PRESETS as readonly string[]).indexOf(x);
+  const d = rank(a) - rank(b);
+  return d !== 0 ? d : a.localeCompare(b);
+}
+
 /** Natural colour per quadrant, driven by CSS tokens. */
 export const QUADRANT_META = {
   q1: { title: 'Do First', urgency: 'high', importance: 'high' },

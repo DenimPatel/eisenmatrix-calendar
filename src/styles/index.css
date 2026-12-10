@@ -37,6 +37,14 @@
     color-scheme: dark;
   }
 
+  html[data-text-size='large'] {
+    font-size: 112.5%;
+  }
+
+  html[data-text-size='xl'] {
+    font-size: 125%;
+  }
+
   * {
     border-color: rgb(var(--border));
   }

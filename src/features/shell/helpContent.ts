@@ -98,6 +98,29 @@ export const QUICK_ADD_EXAMPLES: QuickAddExample[] = [
     },
   },
   {
+    input: 'buy milk x2 #groceries',
+    summary: 'Shopping item, quantity 2 with no unit, filed under Groceries',
+    expected: {
+      kind: 'shopping',
+      title: 'Milk',
+      quantity: 2,
+      tags: ['groceries'],
+      listName: 'Groceries',
+    },
+  },
+  {
+    input: 'call mom next Monday',
+    summary: 'Task on the next Monday (full weekday names work)',
+    now: '2024-06-10T12:00:00',
+    expected: { kind: 'task', title: 'Call mom', start: '2024-06-17', allDay: true },
+  },
+  {
+    input: 'meeting December 25',
+    summary: 'Task on 25 December (full month names work)',
+    now: '2024-06-10T12:00:00',
+    expected: { kind: 'task', title: 'Meeting', start: '2024-12-25', allDay: true },
+  },
+  {
     input: 'plan trip !important #travel',
     summary: 'Task tagged #travel and flagged important',
     expected: { kind: 'task', title: 'Plan trip', importance: 'high', tags: ['travel'] },
@@ -116,16 +139,16 @@ export const QUICK_ADD_SYNTAX: SyntaxRow[] = [
   { syntax: '#groceries', label: 'Add a tag' },
   { syntax: '!urgent  !high  !important  !low', label: 'Set urgency / importance' },
   { syntax: '$120  ·  120 usd  ·  50 eur  ·  40 gbp', label: 'Amount and currency' },
-  { syntax: '2L  ·  3 kg  ·  1 pack  ·  1 can', label: 'Quantity and unit' },
+  { syntax: '2L  ·  3 kg  ·  1 pack  ·  1 can  ·  x2', label: 'Quantity and unit' },
   {
     syntax: 'every day  ·  every 3 weeks  ·  monthly  ·  annually',
     label: 'Recurrence interval',
   },
-  { syntax: 'mon/wed/fri  ·  tue and thu', label: 'Repeat on specific weekdays' },
+  { syntax: 'mon/wed/fri  ·  tue and thu  ·  every Monday', label: 'Repeat on specific weekdays' },
   { syntax: 'every month on the 5th', label: 'Monthly on a day of the month' },
   {
     syntax:
-      'today  ·  tomorrow  ·  tonight  ·  next week  ·  in 3 days  ·  next fri  ·  2024-03-04',
+      'today  ·  tomorrow  ·  tonight  ·  next week  ·  in 3 days  ·  next fri  ·  Dec 25  ·  25 December  ·  2024-03-04',
     label: 'Date',
   },
   { syntax: '7am  ·  2:30pm  ·  14:30', label: 'Time of day' },

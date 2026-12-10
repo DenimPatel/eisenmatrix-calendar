@@ -1,6 +1,8 @@
+import { useMemo } from 'react';
 import { Checkbox, Field, Select } from '@/components/ui/Form';
-import { HORIZON_LABELS } from '@/lib/labels';
+import { AISLE_PRESETS, HORIZON_LABELS } from '@/lib/labels';
 import { normalizeItem } from '@/domain/itemFactory';
+import { useItems } from '@/hooks/useData';
 import type { Item } from '@/types';
 
 export interface KindFieldsProps {
@@ -10,6 +12,13 @@ export interface KindFieldsProps {
 
 export function KindFields({ item, onData }: KindFieldsProps) {
   const normalized = normalizeItem(item);
+  const allItems = useItems();
+  const aisleOptions = useMemo(() => {
+    const existing = new Set(
+      allItems.flatMap((i) => (i.kind === 'shopping' && i.data.aisle ? [i.data.aisle] : [])),
+    );
+    return [...AISLE_PRESETS.filter((p) => !existing.has(p)), ...existing].sort();
+  }, [allItems]);
   switch (normalized.kind) {
     case 'task':
       return (
@@ -265,11 +274,19 @@ export function KindFields({ item, onData }: KindFieldsProps) {
             />
           </Field>
           <Field label="Aisle">
-            <input
-              className="input"
-              value={normalized.data.aisle ?? ''}
-              onChange={(e) => onData({ aisle: e.target.value || undefined })}
-            />
+            <>
+              <input
+                className="input"
+                list="shopping-aisles"
+                value={normalized.data.aisle ?? ''}
+                onChange={(e) => onData({ aisle: e.target.value || undefined })}
+              />
+              <datalist id="shopping-aisles">
+                {aisleOptions.map((aisle) => (
+                  <option key={aisle} value={aisle} />
+                ))}
+              </datalist>
+            </>
           </Field>
           <Field label="Estimated price">
             <input

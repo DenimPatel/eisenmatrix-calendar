@@ -5,7 +5,9 @@ import {
   DEFAULT_LOOKBACK_MS,
   fireTimesForOccurrence,
   formatReminderLabel,
+  isInQuietHours,
   pruneExpiredAbsolute,
+  quietWindowEnd,
   reconcileReminderMode,
   reminderFireTime,
   upcomingReminders,
@@ -542,5 +544,49 @@ describe('reconcileReminderMode', () => {
     // The select value (`0`) and the label ("At start") name the same 09:00 instant.
     expect(reminderFireTime(occ, off.reminders[0])).toBe(new Date('2026-07-20T09:00').getTime());
     expect(formatReminderLabel(off.reminders[0])).toBe('At start');
+  });
+});
+
+describe('quiet hours', () => {
+  const at = (clock: string) => new Date(`2026-07-20T${clock}:00`);
+  const wrap = { start: '22:00', end: '07:00' };
+  const plain = { start: '12:00', end: '13:00' };
+
+  it('wraps overnight with inclusive start and exclusive end', () => {
+    const cases: Array<[string, { start: string; end: string }, boolean]> = [
+      ['21:59', wrap, false],
+      ['22:00', wrap, true],
+      ['23:59', wrap, true],
+      ['00:30', wrap, true],
+      ['06:59', wrap, true],
+      ['07:00', wrap, false],
+      ['11:59', plain, false],
+      ['12:00', plain, true],
+      ['13:00', plain, false],
+    ];
+    for (const [clock, quiet, expected] of cases) {
+      expect(isInQuietHours(at(clock), quiet), clock).toBe(expected);
+    }
+  });
+
+  it('is off when unset, half-set, or empty', () => {
+    for (const quiet of [{ start: null, end: null }, {}, { start: '22:00', end: '22:00' }]) {
+      expect(isInQuietHours(at('23:00'), quiet)).toBe(false);
+    }
+  });
+
+  it('defers to the next window end, same day not wrapping', () => {
+    const cases: Array<[string, { start: string; end: string }, string | null]> = [
+      ['23:15', wrap, '2026-07-21T07:00'],
+      ['02:30', wrap, '2026-07-20T07:00'],
+      ['06:59', wrap, '2026-07-20T07:00'],
+      ['12:30', plain, '2026-07-20T13:00'],
+      ['07:00', wrap, null],
+      ['21:59', wrap, null],
+    ];
+    for (const [clock, quiet, expected] of cases)
+      expect(quietWindowEnd(at(clock), quiet)?.getTime() ?? null, clock).toBe(
+        expected ? new Date(expected).getTime() : null,
+      );
   });
 });

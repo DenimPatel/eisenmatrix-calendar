@@ -248,6 +248,149 @@ describe('parseQuickAdd', () => {
       recurrence: { freq: 'monthly', byMonthDay: [5] },
     });
   });
+
+  it('understands full weekday names after "next"', () => {
+    const now = new Date('2024-06-10T12:00:00'); // Monday
+    expect(parseQuickAdd('call mom next Monday', now)).toMatchObject({
+      title: 'Call mom',
+      start: '2024-06-17',
+      recurrence: null,
+    });
+    expect(parseQuickAdd('call mom next Friday', now).start).toBe('2024-06-14');
+  });
+
+  it('understands full weekday names after "every" as a weekly rule', () => {
+    const now = new Date('2024-06-10T12:00:00');
+    expect(parseQuickAdd('gym every Monday', now)).toMatchObject({
+      title: 'Gym',
+      recurrence: { freq: 'weekly', byWeekday: [1] },
+    });
+    expect(parseQuickAdd('gym every Friday', now).recurrence?.byWeekday).toEqual([5]);
+  });
+
+  it('understands "every week" with a full weekday name', () => {
+    const now = new Date('2024-06-10T12:00:00');
+    const result = parseQuickAdd('gym every week Friday 7am', now);
+    expect(result.title).toBe('Gym');
+    expect(result.time).toBe('07:00');
+    expect(result.recurrence?.freq).toBe('weekly');
+    expect(result.recurrence?.byWeekday).toEqual([5]);
+  });
+
+  it('parses a full weekday list as a weekly rule', () => {
+    const now = new Date('2024-06-10T12:00:00');
+    const result = parseQuickAdd('standup Tuesday and Thursday', now);
+    expect(result.title).toBe('Standup');
+    expect(result.recurrence?.freq).toBe('weekly');
+    expect(result.recurrence?.byWeekday).toEqual([2, 4]);
+  });
+
+  it('dates a lone full weekday as the next such weekday, like abbrev', () => {
+    const now = new Date('2024-06-10T12:00:00'); // Monday
+    expect(parseQuickAdd('gym Friday', now)).toMatchObject({
+      title: 'Gym',
+      start: '2024-06-14',
+      recurrence: null,
+    });
+    expect(parseQuickAdd('call Monday', now).start).toBe('2024-06-17');
+  });
+
+  it('keeps a non-hint full weekday in the title, like abbrev', () => {
+    const now = new Date('2024-06-10T12:00:00');
+    expect(parseQuickAdd('monday meeting', now)).toMatchObject({
+      title: 'Monday meeting',
+      start: '2024-06-10',
+      recurrence: null,
+    });
+    expect(parseQuickAdd('friday the 13th movie night', now).title).toBe(
+      'Friday the 13th movie night',
+    );
+  });
+
+  it('parses full and abbreviated month names with a day number', () => {
+    const now = new Date('2024-06-10T12:00:00');
+    for (const input of ['meeting Dec 25', 'meeting 25 December', 'meeting December 25']) {
+      const result = parseQuickAdd(input, now);
+      expect(result.title).toBe('Meeting');
+      expect(result.start).toBe('2024-12-25');
+      expect(result.recurrence).toBeNull();
+    }
+    expect(parseQuickAdd('meeting 25 Dec', now).start).toBe('2024-12-25');
+    expect(parseQuickAdd('meeting Dec 25th', now).start).toBe('2024-12-25');
+    expect(parseQuickAdd('meeting 25th December', now).start).toBe('2024-12-25');
+    expect(parseQuickAdd('meeting Dec. 25', now).start).toBe('2024-12-25');
+  });
+
+  it('rolls a month-name date to next year once it has passed', () => {
+    const now = new Date('2024-06-10T12:00:00');
+    expect(parseQuickAdd('meeting Dec 25', now).start).toBe('2024-12-25');
+    expect(parseQuickAdd('meeting Jan 5', now).start).toBe('2025-01-05');
+    expect(parseQuickAdd('meeting 5 January', now).start).toBe('2025-01-05');
+    expect(parseQuickAdd('meeting June 10', now).start).toBe('2025-06-10');
+    expect(parseQuickAdd('meeting June 11', now).start).toBe('2024-06-11');
+    expect(parseQuickAdd('meeting Feb 29', new Date('2025-01-01T12:00:00')).start).toBe(
+      '2025-02-28',
+    );
+    expect(parseQuickAdd('meeting Feb 29', new Date('2024-01-01T12:00:00')).start).toBe(
+      '2024-02-29',
+    );
+  });
+
+  it('never dates a month name without a day number', () => {
+    const now = new Date('2024-06-10T12:00:00');
+    const may = parseQuickAdd('may call mom', now);
+    expect(may.title).toBe('May call mom');
+    expect(may.start).toBe('2024-06-10');
+    const december = parseQuickAdd('December meeting', now);
+    expect(december.title).toBe('December meeting');
+    expect(december.start).toBe('2024-06-10');
+    expect(parseQuickAdd('march forward', now)).toMatchObject({
+      title: 'March forward',
+      start: '2024-06-10',
+    });
+    expect(parseQuickAdd('april showers', now).title).toBe('April showers');
+  });
+
+  it('parses a month-name date with an explicit year', () => {
+    const now = new Date('2024-06-10T12:00:00');
+    expect(parseQuickAdd('meeting Dec 25, 2026', now).start).toBe('2026-12-25');
+    expect(parseQuickAdd('meeting 25 December 2026', now).start).toBe('2026-12-25');
+  });
+
+  it('parses bare quantities for shopping items', () => {
+    const buy = parseQuickAdd('buy 2 milk');
+    expect(buy.kind).toBe('shopping');
+    expect(buy.quantity).toBe(2);
+    expect(buy.unit).toBeUndefined();
+    expect(buy.title).toBe('Milk');
+    const x2 = parseQuickAdd('milk x2');
+    expect(x2.quantity).toBe(2);
+    expect(x2.unit).toBeUndefined();
+    expect(x2.title).toBe('Milk');
+    expect(parseQuickAdd('2x milk')).toMatchObject({ quantity: 2, title: 'Milk' });
+    expect(parseQuickAdd('2 x milk')).toMatchObject({ quantity: 2, title: 'Milk' });
+    expect(parseQuickAdd('buy milk 2L')).toMatchObject({
+      kind: 'shopping',
+      quantity: 2,
+      unit: 'l',
+      title: 'Milk',
+    });
+  });
+
+  it('leaves a bare number in a non-shopping title alone', () => {
+    const no = parseQuickAdd('no 2');
+    expect(no.quantity).toBeUndefined();
+    expect(no.title).toBe('No 2');
+    expect(parseQuickAdd('call mom 2').quantity).toBeUndefined();
+  });
+
+  it('documents full weekday/month forms in the help examples', () => {
+    const now = new Date('2024-06-10T12:00:00');
+    expect(
+      parseQuickAdd('call mom next Monday', now).chips.find((c) => c.field === 'date')?.label,
+    ).toBe('2024-06-17');
+    expect(parseQuickAdd('buy 2 milk').chips.find((c) => c.field === 'quantity')?.label).toBe('2');
+  });
 });
 
 describe('quickAddToItem', () => {

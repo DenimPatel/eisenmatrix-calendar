@@ -50,7 +50,7 @@ export function MobileBottomNav() {
             to={item.to}
             className={({ isActive }) =>
               cn(
-                'flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1 text-[10px] font-medium',
+                'flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1 text-[0.625rem] font-medium',
                 isActive ? 'bg-accent text-accent-fg' : 'text-muted',
               )
             }

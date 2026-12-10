@@ -493,6 +493,26 @@ describe('QuickAdd', () => {
     await mounted.unmount();
   });
 
+  it('Add another keeps the dialog open, clears, and refocuses the input', async () => {
+    useUiStore.setState({ quickAddOpen: true, toasts: [] });
+    const mounted = await mountQuickAdd();
+    await typeQuickAdd(mounted.host, 'buy milk');
+    const another = Array.from(mounted.host.querySelectorAll('button')).find(
+      (button) => button.textContent?.trim() === 'Add another',
+    ) as HTMLButtonElement;
+    expect(another).toBeDefined();
+    await act(async () => {
+      another.click();
+    });
+    await flushDb();
+    expect(useUiStore.getState().quickAddOpen).toBe(true);
+    const input = mounted.host.querySelector('input') as HTMLInputElement;
+    expect(input.value).toBe('');
+    expect(document.activeElement).toBe(input);
+    expect(await db.items.count()).toBe(1);
+    await mounted.unmount();
+  });
+
   it('merges a duplicate shopping add via the shared helper', async () => {
     await db.lists.put({
       id: 'groceries-list',

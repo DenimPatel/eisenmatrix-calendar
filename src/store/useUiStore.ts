@@ -1,5 +1,13 @@
 import { create } from 'zustand';
-import type { AppSettings, Item, ItemKind, ItemStatus, ThemePreference } from '@/types';
+import type {
+  AppSettings,
+  Item,
+  ItemKind,
+  ItemStatus,
+  Priority,
+  TextSizePreference,
+  ThemePreference,
+} from '@/types';
 import { DEFAULT_SETTINGS } from '@/types';
 import { itemRepo, settingsRepo } from '@/db/repository';
 import { newId } from '@/lib/id';
@@ -42,8 +50,10 @@ export interface Filters {
   search: string;
   kinds: ItemKind[];
   statuses: ItemStatus[];
+  priorities: Priority[];
   listId: string | null;
   tags: string[];
+  datePreset: 'overdue' | 'today' | 'week' | 'nodate' | null;
 }
 
 export interface OverlayState {
@@ -56,6 +66,7 @@ export interface OverlayState {
 
 interface UiState {
   theme: ThemePreference;
+  textSize: TextSizePreference;
   sidebarCollapsed: boolean;
   commandOpen: boolean;
   quickAddOpen: boolean;
@@ -68,6 +79,7 @@ interface UiState {
   undoStack: UndoEntry[];
 
   setTheme: (theme: ThemePreference) => void;
+  setTextSize: (textSize: TextSizePreference) => void;
   toggleSidebar: () => void;
   setCommandOpen: (open: boolean) => void;
   setQuickAddOpen: (open: boolean) => void;
@@ -100,8 +112,10 @@ export const DEFAULT_FILTERS: Filters = {
   search: '',
   kinds: [],
   statuses: [],
+  priorities: [],
   listId: null,
   tags: [],
+  datePreset: null,
 };
 
 /** Any modal layer that owns the screen; global shortcuts must stand down while one is up. */
@@ -172,6 +186,7 @@ function resumeToastTimer(id: string): void {
 
 export const useUiStore = create<UiState>((set, get) => ({
   theme: 'system',
+  textSize: 'normal',
   sidebarCollapsed: false,
   commandOpen: false,
   quickAddOpen: false,
@@ -184,6 +199,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   undoStack: [],
 
   setTheme: (theme) => set({ theme }),
+  setTextSize: (textSize) => set({ textSize }),
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
   setCommandOpen: (commandOpen) => set({ commandOpen }),
   setQuickAddOpen: (quickAddOpen) => set({ quickAddOpen }),

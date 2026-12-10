@@ -255,3 +255,51 @@ describe('NotesView quick add', () => {
     await unmount(mounted);
   });
 });
+
+describe('NotesView duplicate (#183)', () => {
+  it('duplicates a note as a fresh todo copy, keeps pin, opens it, leaves original', async () => {
+    const note = createItem({
+      kind: 'note',
+      title: 'KeepMe',
+      notes: 'body',
+      tags: ['red'],
+      data: { pinned: true },
+    });
+    await itemRepo.create(note);
+    const mounted = await mountNotes();
+    await waitForText(mounted.host, 'KeepMe');
+    const btn = mounted.host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Duplicate note KeepMe"]',
+    );
+    expect(btn).not.toBeNull();
+    expect(btn!.title).toContain('children are not copied');
+    await act(async () => {
+      btn!.click();
+    });
+    for (let i = 0; i < 200; i++) {
+      await tick2();
+      if ((await itemRepo.all()).filter((x) => x.kind === 'note').length >= 2) break;
+    }
+    const notes = (await itemRepo.all()).filter((x) => x.kind === 'note');
+    expect(notes).toHaveLength(2);
+    const clone = notes.find((n) => n.id !== note.id)!;
+    expect(clone).toMatchObject({
+      title: 'KeepMe',
+      notes: 'body',
+      tags: ['red'],
+      status: 'todo',
+      completedAt: null,
+    });
+    expect(clone.history).toEqual([]);
+    expect((clone as Extract<Item, { kind: 'note' }>).data.pinned).toBe(true);
+    expect(useUiStore.getState().editor.item?.id).toBe(clone.id);
+    expect((await itemRepo.get(note.id))!.title).toBe('KeepMe');
+    await unmount(mounted);
+  });
+});
+
+async function tick2() {
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 5));
+  });
+}

@@ -274,8 +274,13 @@ describe('accessible names for form controls', () => {
     expect(unnamedControls(list.host)).toEqual([]);
     getByLabelText(list.host, 'Search items');
     getByLabelText(list.host, 'New list name');
-    getByLabelText(list.host, 'Filter by kind');
-    getByLabelText(list.host, 'Filter by status');
+    getByLabelText(list.host, 'Filter by tag');
+    // Toggle chips are buttons; their names are checked in ListView tests.
+    const chipLabels = Array.from(list.host.querySelectorAll('button')).map((b) =>
+      b.getAttribute('aria-label'),
+    );
+    expect(chipLabels).toContain('Filter by kind Task');
+    expect(chipLabels).toContain('Filter by status To Do');
     await list.unmount();
   });
 });

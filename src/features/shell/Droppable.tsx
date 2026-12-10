@@ -8,11 +8,13 @@ export interface DroppableProps {
   data: DropData;
   className?: string;
   activeClassName?: string;
+  disabled?: boolean;
   children: React.ReactNode | ((isOver: boolean) => React.ReactNode);
 }
 
-export function Droppable({ id, data, className, activeClassName, children }: DroppableProps) {
-  const { setNodeRef, isOver } = useDroppable({ id, data });
+export function Droppable(props: DroppableProps) {
+  const { id, data, className, activeClassName, disabled, children } = props;
+  const { setNodeRef, isOver } = useDroppable({ id, data, disabled });
   return (
     <div ref={setNodeRef} className={cn(className, isOver && activeClassName)}>
       {typeof children === 'function' ? children(isOver) : children}

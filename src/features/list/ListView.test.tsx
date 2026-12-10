@@ -6,7 +6,7 @@ import { ListView } from './ListView';
 import { db } from '@/db/schema';
 import { itemRepo } from '@/db/repository';
 import { createItem } from '@/domain/itemFactory';
-import { useUiStore, type Filters } from '@/store/useUiStore';
+import { DEFAULT_FILTERS, useUiStore, type Filters } from '@/store/useUiStore';
 
 interface Mounted {
   host: HTMLElement;
@@ -78,7 +78,7 @@ beforeEach(async () => {
   useUiStore.setState({
     toasts: [],
     undoStack: [],
-    filters: { search: '', kinds: [], statuses: [], listId: null, tags: [] },
+    filters: { ...DEFAULT_FILTERS },
     editor: { open: false, item: null, occurrenceKey: null, splitMode: 'all' },
   });
 });
@@ -224,7 +224,7 @@ describe('ListView empty states', () => {
       createItem({ kind: 'task', title: 'Ship the release', start: '2026-10-18' }),
     );
     useUiStore.setState({
-      filters: { search: 'zzz-no-match', kinds: [], statuses: [], listId: null, tags: [] },
+      filters: { ...DEFAULT_FILTERS, search: 'zzz-no-match' },
     });
 
     const mounted = await mountList();
@@ -565,7 +565,7 @@ describe('ListView inline add', () => {
       updatedAt: 0,
     });
     useUiStore.setState({
-      filters: { search: '', kinds: [], statuses: [], listId: 'list-1', tags: [] },
+      filters: { ...DEFAULT_FILTERS, listId: 'list-1' },
     });
     const mounted = await mountList();
     const input = await openInline(mounted.host);
@@ -589,7 +589,7 @@ describe('ListView inline add', () => {
     ] as const) {
       await db.items.clear();
       useUiStore.setState({
-        filters: { search: '', kinds: [], statuses: [], listId, tags: [] },
+        filters: { ...DEFAULT_FILTERS, listId },
         editor: { open: false, item: null, occurrenceKey: null, splitMode: 'all' },
       });
       const mounted = await mountList();
@@ -864,7 +864,7 @@ describe('ListView archived browsing (#198)', () => {
   it('keeps No items match when another filter is active in archived view', async () => {
     await seedArchived('Filtered archived', new Date(2026, 0, 15, 12).getTime(), '2026-01-01');
     useUiStore.setState({
-      filters: { search: 'zzz-no-match', kinds: [], statuses: [], listId: null, tags: [] },
+      filters: { ...DEFAULT_FILTERS, search: 'zzz-no-match' },
     });
     const mounted = await mountList();
     await toggleArchived(mounted.host);
@@ -921,6 +921,66 @@ describe('ListView archived browsing (#198)', () => {
     const stored = await itemRepo.all();
     expect(stored.find((i) => i.title === 'Restore me row')?.archivedAt).toBeNull();
     expect(stored.find((i) => i.title === 'Keep archived')?.archivedAt).not.toBeNull();
+    await unmount(mounted);
+  });
+});
+
+describe('ListView shared filters (#180)', () => {
+  const click = async (host: HTMLElement, label: string) => {
+    const btn =
+      buttonByText(host, label) ??
+      Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(
+        (b) => b.getAttribute('aria-label') === label,
+      );
+    expect(btn, label).toBeDefined();
+    await act(async () => btn!.click());
+  };
+  const seed = async (
+    items: { kind: 'task' | 'note'; title: string; status?: 'todo' | 'doing' | 'done' }[],
+  ) => {
+    for (const i of items) await itemRepo.create(createItem(i));
+  };
+
+  it('multi-status selects two values without collapsing to all', async () => {
+    await seed([
+      { kind: 'task', title: 'Todo one', status: 'todo' },
+      { kind: 'task', title: 'Doing one', status: 'doing' },
+      { kind: 'task', title: 'Done one', status: 'done' },
+    ]);
+    const mounted = await mountList();
+    const host = mounted.host;
+    await waitForRow(host, 'Todo one');
+    await click(host, 'Filter by status To Do');
+    await click(host, 'Filter by status In Progress');
+    await waitForRow(host, 'Doing one');
+    expect(useUiStore.getState().filters.statuses).toEqual(['todo', 'doing']);
+    const rows = bodyRows(host)
+      .map((r) => r.textContent ?? '')
+      .join(' ');
+    expect(rows).toContain('Todo one');
+    expect(rows).toContain('Doing one');
+    expect(rows).not.toContain('Done one');
+    expect(host.textContent).toContain('2 of 3 items');
+    await unmount(mounted);
+  });
+
+  it('clears a single chip and all chips', async () => {
+    await seed([
+      { kind: 'task', title: 'Task A' },
+      { kind: 'note', title: 'Note B' },
+    ]);
+    const mounted = await mountList();
+    const host = mounted.host;
+    await waitForRow(host, 'Task A');
+    await click(host, 'Filter by kind Task');
+    await click(host, 'Filter by status To Do');
+    await waitForText(host, 'Task');
+    await click(host, 'Clear filter Task');
+    expect(useUiStore.getState().filters.kinds).toEqual([]);
+    expect(useUiStore.getState().filters.statuses).toEqual(['todo']);
+    await click(host, 'Clear all');
+    expect(useUiStore.getState().filters.statuses).toEqual([]);
+    await waitForRow(host, 'Note B');
     await unmount(mounted);
   });
 });

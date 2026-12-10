@@ -3,6 +3,8 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { TodayView } from './TodayView';
+import { WeeklyReview, type WeeklyReviewProps } from './WeeklyReview';
+import type { WeeklyReviewStats } from '@/domain/stats';
 import { db } from '@/db/schema';
 import { createItem } from '@/domain/itemFactory';
 import { expandOccurrences } from '@/domain/recurrence';
@@ -894,5 +896,94 @@ describe('TodayView get-started checklist (#177)', () => {
     await waitForText(mounted.host, 'Nothing scheduled today');
     await poll(() => !mounted.host.textContent?.includes('Get started'));
     await mounted.unmount();
+  });
+});
+
+describe('WeeklyReview', () => {
+  const NOW = Date.UTC(2024, 2, 15, 12);
+  const STATS: WeeklyReviewStats = {
+    thisWeek: { total: 4, done: 3, rate: 75 },
+    lastWeek: { total: 4, done: 2, rate: 50 },
+    delta: 25,
+    streak: 3,
+    bills: [{ currency: 'USD', due: 2, paid: 1, pct: 50 }],
+    habitAdherence: { due: 2, done: 1, pct: 50 },
+  };
+  const props = (over: Partial<WeeklyReviewProps> = {}): WeeklyReviewProps => ({
+    stats: STATS,
+    carryOver: [],
+    recent: [],
+    now: NOW,
+    onOpen: vi.fn(),
+    ...over,
+  });
+
+  it('shows rate vs last week, delta, streak, per-currency bills and habits', async () => {
+    const { host, unmount } = await mount(<WeeklyReview {...props()} />);
+    const t = host.textContent ?? '';
+    expect(t).toContain('3/4 · 75%');
+    expect(t).toContain('Last week 2/4 · 50%');
+    expect(t).toContain('+25pp');
+    expect(t).toContain('3 day streak');
+    expect(t).toContain('USD · 1/2 paid');
+    expect(t).toContain('1/2 done');
+    await unmount();
+  });
+
+  it('opens items from carry-over Open and recent-change rows', async () => {
+    const carry = createItem({ kind: 'task', title: 'Write report' });
+    const recentItem = createItem({ kind: 'task', title: 'Pay rent' });
+    const onOpen = vi.fn();
+    const p = props({
+      carryOver: [
+        {
+          kind: 'task',
+          listId: 'l1',
+          listName: 'Work',
+          count: 2,
+          item: carry,
+          occKey: '2024-03-10',
+        },
+      ],
+      recent: [
+        {
+          item: recentItem,
+          entry: { field: 'Status', newValue: 'done', timestamp: NOW - 2 * 3_600_000 },
+          label: 'Completed',
+        },
+      ],
+      onOpen,
+    });
+    const { host, unmount } = await mount(<WeeklyReview {...p} />);
+    expect(host.textContent).toContain('Task · Work · 2');
+    expect(host.textContent).toContain('Completed “Pay rent”');
+    expect(host.textContent).toContain('2h ago');
+    const openBtn = host.querySelector<HTMLButtonElement>('button[aria-label^="Open Task"]');
+    await act(async () => openBtn?.click());
+    expect(onOpen).toHaveBeenCalledWith(carry, '2024-03-10');
+    const row = [...host.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Pay rent'),
+    );
+    await act(async () => row?.click());
+    expect(onOpen).toHaveBeenCalledWith(recentItem);
+    await unmount();
+  });
+
+  it('shows an honest empty state with no activity', async () => {
+    const zero = { total: 0, done: 0, rate: 0 };
+    const p = props({
+      stats: {
+        ...STATS,
+        thisWeek: zero,
+        lastWeek: zero,
+        delta: 0,
+        streak: 0,
+        bills: [],
+        habitAdherence: { due: 0, done: 0, pct: 0 },
+      },
+    });
+    const { host, unmount } = await mount(<WeeklyReview {...p} />);
+    expect(host.textContent).toContain('No activity yet');
+    await unmount();
   });
 });

@@ -263,3 +263,35 @@ export function formatReminderLabel(reminder: Reminder): string {
   }
   return 'Reminder';
 }
+
+export interface QuietHours {
+  start?: string | null;
+  end?: string | null;
+}
+
+function quietBounds(quiet: QuietHours): { start: number; end: number } | null {
+  const mins = (value: string | null | undefined): number | null => timeToMinutes(value ?? '');
+  const start = mins(quiet.start);
+  const end = mins(quiet.end);
+  return start === null || end === null || start === end ? null : { start, end };
+}
+
+/** Whether `instant` falls in `[start, end)`, wrapping past midnight when end <= start. */
+export function isInQuietHours(instant: Date, quiet: QuietHours): boolean {
+  const bounds = quietBounds(quiet);
+  if (!bounds) return false;
+  const minutes = instant.getHours() * 60 + instant.getMinutes();
+  return bounds.end > bounds.start
+    ? minutes >= bounds.start && minutes < bounds.end
+    : minutes >= bounds.start || minutes < bounds.end;
+}
+export function quietWindowEnd(instant: Date, quiet: QuietHours): Date | null {
+  const bounds = quietBounds(quiet);
+  if (!bounds || !isInQuietHours(instant, quiet)) return null;
+  const minutes = instant.getHours() * 60 + instant.getMinutes();
+  const end = new Date(instant);
+  end.setHours(0, 0, 0, 0);
+  end.setMinutes(bounds.end);
+  if (!(bounds.end > bounds.start || minutes < bounds.end)) end.setDate(end.getDate() + 1);
+  return end;
+}

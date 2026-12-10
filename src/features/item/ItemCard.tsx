@@ -17,6 +17,9 @@ export interface ItemCardProps {
   /** Resolved occurrence start; overrides `item.start` for the time label. */
   start?: string | null;
   status?: ItemStatus;
+  /** Matrix-only due label (date + relative); other views omit it. */
+  due?: string | null;
+  overdue?: boolean;
   compact?: boolean;
   showKind?: boolean;
   showStatus?: boolean;
@@ -37,6 +40,8 @@ export function ItemCard({
   occurrenceKey = null,
   start,
   status,
+  due,
+  overdue,
   compact,
   showKind = false,
   showStatus = false,
@@ -130,22 +135,32 @@ export function ItemCard({
           {showMeta && (
             <div className="mt-1 flex flex-wrap items-center gap-1.5">
               {time && (
-                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted">
+                <span className="inline-flex items-center gap-1 text-[0.6875rem] font-medium text-muted">
                   <Clock size={10} /> {time}
                 </span>
               )}
+              {due && (
+                <span
+                  className={cn(
+                    'inline-flex items-center gap-1 text-[0.6875rem] font-medium',
+                    overdue ? 'text-rose-600 dark:text-rose-400' : 'text-muted',
+                  )}
+                >
+                  {due}
+                </span>
+              )}
               {recurrenceLabel && !compact && (
-                <span className="inline-flex items-center gap-1 text-[11px] text-muted">
+                <span className="inline-flex items-center gap-1 text-[0.6875rem] text-muted">
                   <Repeat size={10} /> {recurrenceLabel}
                 </span>
               )}
               {item.tags.slice(0, 3).map((tag) => (
-                <Badge key={tag} tone="muted" className="px-1.5 py-0 text-[10px]">
+                <Badge key={tag} tone="muted" className="px-1.5 py-0 text-[0.625rem]">
                   #{tag}
                 </Badge>
               ))}
               {showStatus && (
-                <Badge tone={done ? 'success' : 'default'} className="px-1.5 py-0 text-[10px]">
+                <Badge tone={done ? 'success' : 'default'} className="px-1.5 py-0 text-[0.625rem]">
                   {ITEM_STATUS_LABELS[effectiveStatus]}
                 </Badge>
               )}
@@ -163,7 +178,7 @@ export function ItemCard({
         >
           <label
             htmlFor={`${quadrantSelect.idPrefix}-quadrant`}
-            className="shrink-0 text-[11px] font-medium text-muted"
+            className="shrink-0 text-[0.6875rem] font-medium text-muted"
           >
             Move to quadrant
           </label>
@@ -172,7 +187,7 @@ export function ItemCard({
               id={`${quadrantSelect.idPrefix}-quadrant`}
               value={quadrantSelect.currentQuadrantId}
               onChange={(e) => quadrantSelect.onChange(e.target.value)}
-              className="input h-7 w-auto appearance-none rounded-md border-border bg-surface py-0 pl-2 pr-6 text-[11px] text-fg focus:border-transparent focus:outline-none focus:ring-2 focus:ring-accent"
+              className="input h-7 w-auto appearance-none rounded-md border-border bg-surface py-0 pl-2 pr-6 text-[0.6875rem] text-fg focus:border-transparent focus:outline-none focus:ring-2 focus:ring-accent"
             >
               {quadrantSelect.options.map((option) => (
                 <option key={option.value} value={option.value}>

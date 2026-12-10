@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react';
-import { Pin, Plus, Search, StickyNote, X } from 'lucide-react';
+import { Copy, Pin, Plus, Search, StickyNote, X } from 'lucide-react';
 import { useItems } from '@/hooks/useData';
 import { useUiStore } from '@/store/useUiStore';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { createItem } from '@/domain/itemFactory';
-import { createItemPersisted, patchItem } from '@/domain/itemActions';
+import { cloneItem, createItemPersisted, patchItem } from '@/domain/itemActions';
 import { splitNoteDraft } from '@/domain/quickadd';
 import { cn } from '@/lib/cn';
 import { isKind } from '@/lib/itemValidation';
@@ -72,6 +72,12 @@ export function NotesView() {
       { data: { ...note.data, pinned: !note.data.pinned } },
       { silent: true, trackHistory: false },
     );
+  };
+
+  // Notes carry no children, so the card copy excludes them (#183).
+  const duplicateNote = async (note: Item) => {
+    const clone = await cloneItem(note, { includeDescendants: false });
+    openEditor(clone);
   };
 
   return (
@@ -173,6 +179,7 @@ export function NotesView() {
                 notes={pinned}
                 onOpen={openEditor}
                 onPin={togglePin}
+                onDuplicate={duplicateNote}
                 activeTag={activeTag}
                 onSelectTag={selectTag}
               />
@@ -187,6 +194,7 @@ export function NotesView() {
                 notes={rest}
                 onOpen={openEditor}
                 onPin={togglePin}
+                onDuplicate={duplicateNote}
                 activeTag={activeTag}
                 onSelectTag={selectTag}
               />
@@ -229,12 +237,14 @@ function NoteGrid({
   notes,
   onOpen,
   onPin,
+  onDuplicate,
   activeTag,
   onSelectTag,
 }: {
   notes: NoteItem[];
   onOpen: (item: Item) => void;
   onPin: (item: Item) => void;
+  onDuplicate: (item: Item) => void;
   activeTag: string | null;
   onSelectTag: (tag: string) => void;
 }) {
@@ -250,18 +260,29 @@ function NoteGrid({
             >
               {note.title || 'Untitled note'}
             </button>
-            <button
-              type="button"
-              onClick={() => onPin(note)}
-              aria-label="Toggle pin"
-              aria-pressed={note.data.pinned}
-              className={cn(
-                'flex h-11 w-11 shrink-0 items-center justify-center rounded text-muted hover:text-accent focus-visible:ring-2 focus-visible:ring-accent',
-                note.data.pinned && 'text-accent',
-              )}
-            >
-              <Pin size={14} />
-            </button>
+            <div className="flex shrink-0 items-center">
+              <button
+                type="button"
+                onClick={() => onDuplicate(note)}
+                aria-label={`Duplicate note ${note.title || 'Untitled note'}`}
+                title="Duplicate note (children are not copied)"
+                className="flex h-11 w-11 items-center justify-center rounded text-muted hover:text-accent focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                <Copy size={14} />
+              </button>
+              <button
+                type="button"
+                onClick={() => onPin(note)}
+                aria-label="Toggle pin"
+                aria-pressed={note.data.pinned}
+                className={cn(
+                  'flex h-11 w-11 shrink-0 items-center justify-center rounded text-muted hover:text-accent focus-visible:ring-2 focus-visible:ring-accent',
+                  note.data.pinned && 'text-accent',
+                )}
+              >
+                <Pin size={14} />
+              </button>
+            </div>
           </div>
           {note.notes && (
             <p className="mt-1 line-clamp-4 whitespace-pre-wrap text-xs text-muted">{note.notes}</p>

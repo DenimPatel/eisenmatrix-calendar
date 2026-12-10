@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, SkipForward, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Copy, SkipForward, Trash2, X } from 'lucide-react';
 import { Sheet } from '@/components/ui/Sheet';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
@@ -24,6 +24,7 @@ import { itemFieldErrors, validateItem, type ItemFieldErrors } from '@/lib/itemV
 import { ITEM_KIND_LABELS, ITEM_STATUS_LABELS, PRIORITY_LABELS } from '@/lib/labels';
 import { createItem } from '@/domain/itemFactory';
 import {
+  cloneItem,
   createItemsPersisted,
   deleteItem,
   patchItem,
@@ -241,6 +242,9 @@ export function ItemEditorSheet() {
   const skipOnly = scopedToOccurrence && scope === 'occurrence';
   const deleteUnavailable = scopedToOccurrence && scope === 'future';
 
+  // Duplicate copies the whole series row, so a single occurrence cannot own it (#183).
+  const duplicateDisabled = occurrenceScoped;
+
   // Switching to "all" reseeds the schedule from the series row, so compare against that
   // baseline there; otherwise a scope switch alone (or an untouched occurrence seed) prompts.
   const dirtyBaseline =
@@ -390,6 +394,12 @@ export function ItemEditorSheet() {
     closeEditor();
   };
 
+  const handleDuplicate = async () => {
+    if (duplicateDisabled) return;
+    const clone = await cloneItem(editor.item ?? draft);
+    openEditor(clone);
+  };
+
   const handleDelete = async () => {
     const occKey = editor.occurrenceKey;
     // Skipping is the only per-occurrence removal: `deleteItem` would drop the whole series.
@@ -512,6 +522,16 @@ export function ItemEditorSheet() {
             {skipOnly ? 'Skip this occurrence' : 'Delete'}
           </Button>
           <div className="flex gap-2">
+            <Button
+              variant="ghost"
+              disabled={duplicateDisabled}
+              title={
+                duplicateDisabled ? 'Duplicate is unavailable for a single occurrence' : undefined
+              }
+              onClick={() => void handleDuplicate()}
+            >
+              <Copy size={14} /> Duplicate
+            </Button>
             <Button variant="ghost" onClick={requestClose}>
               Cancel
             </Button>
@@ -552,7 +572,8 @@ export function ItemEditorSheet() {
             <p className="mt-2">
               One occurrence can only change its title, notes, status, start, end and all-day
               setting. Fields marked “{SERIES_ONLY_HINT}” are disabled for this scope, and Delete
-              skips this occurrence only.
+              skips this occurrence only. Duplicate is unavailable here because it copies the whole
+              series — choose “All occurrences” to duplicate.
             </p>
           )}
           {deleteUnavailable && (
