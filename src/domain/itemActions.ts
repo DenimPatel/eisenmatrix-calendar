@@ -541,19 +541,28 @@ export async function setPriority(
 }
 
 // Quick-log numeric goal progress: atomic read-modify-write, silent, history-free.
+// The one toast fires only on the write that crosses the target (#178), decided from the
+// stored row inside the transaction so parallel increments cannot double-fire it.
 async function patchNumericGoal(id: string, next: (current: number) => number) {
-  return patchItemAtomic(
+  let crossedTitle: string | null = null;
+  const result = await patchItemAtomic(
     id,
     (stored) => {
       if (stored.kind !== 'goal' || stored.data.metric.type !== 'numeric') return null;
       const current = stored.data.metric.current ?? 0;
       const value = next(current);
       if (value === current) return null;
+      const target = stored.data.metric.target ?? 1;
+      if (target > 0 && current < target && value >= target) {
+        crossedTitle = stored.title || 'Untitled goal';
+      }
       const metric = { ...stored.data.metric, current: value };
       return { data: { ...stored.data, metric }, history: stored.history.slice(-MAX_HISTORY) };
     },
     { silent: true },
   );
+  if (result && crossedTitle) toast(`Completed “${crossedTitle}”`, 'success');
+  return result;
 }
 
 export async function setNumericGoalCurrent(id: string, current: number) {

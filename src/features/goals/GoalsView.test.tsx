@@ -243,3 +243,122 @@ describe('GoalsView deadline countdown (#175)', () => {
     await mounted.unmount();
   });
 });
+
+describe('GoalsView completed goals (#178)', () => {
+  function binaryGoal(title: string, done = false): GoalItem {
+    const item = createItem({ kind: 'goal', title, status: done ? 'done' : 'todo' });
+    if (item.kind !== 'goal') throw new Error('expected a goal');
+    item.data = { metric: { type: 'binary' }, horizon: 'month' };
+    if (done) item.completedAt = Date.now();
+    return item;
+  }
+
+  async function waitForStoredStatus(id: string, status: string) {
+    for (let i = 0; i < 200 && (await db.items.get(id))?.status !== status; i++)
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+    if ((await db.items.get(id))?.status !== status)
+      throw new Error(`stored status never became ${status}`);
+  }
+
+  const completedCards = (host: HTMLElement) => host.querySelectorAll('[data-goal-completed]');
+  const headingBadgeTexts = (host: HTMLElement) =>
+    [...labelledButton(host, 'Completed goals').parentElement!.querySelectorAll('span')].map(
+      (s) => s.textContent,
+    );
+
+  it('binary Complete/Undo persists status, regroups, one toast per action', async () => {
+    const g = binaryGoal('Run marathon');
+    const archived = binaryGoal('Old race', true);
+    archived.archivedAt = Date.now();
+    await db.items.bulkPut([g, archived]);
+    const mounted = await mount(<GoalsView />);
+    await waitForText(mounted.host, '1 active');
+    expect(mounted.host.textContent).not.toContain('Old race');
+    expect(useUiStore.getState().toasts).toEqual([]);
+
+    await clickLabelled(mounted.host, 'Complete Run marathon');
+    await waitForStoredStatus(g.id, 'done');
+    await waitForText(mounted.host, '0 active');
+    expect((await db.items.get(g.id))?.completedAt).toBeGreaterThan(0);
+    expect(useUiStore.getState().toasts.map((t) => t.message)).toEqual([
+      'Completed “Run marathon”',
+    ]);
+    const heading = labelledButton(mounted.host, 'Completed goals');
+    expect(heading.getAttribute('aria-expanded')).toBe('false');
+    expect(headingBadgeTexts(mounted.host)).toContain('1');
+    expect(completedCards(mounted.host)).toHaveLength(1);
+    expect(completedCards(mounted.host)[0].classList.contains('hidden')).toBe(true);
+    expect(completedCards(mounted.host)[0].textContent).toContain('Completed');
+
+    await clickLabelled(mounted.host, 'Completed goals');
+    expect(labelledButton(mounted.host, 'Completed goals').getAttribute('aria-expanded')).toBe(
+      'true',
+    );
+    expect(completedCards(mounted.host)[0].classList.contains('hidden')).toBe(false);
+
+    await clickLabelled(mounted.host, 'Undo Run marathon');
+    await waitForStoredStatus(g.id, 'todo');
+    await waitForText(mounted.host, '1 active');
+    expect((await db.items.get(g.id))?.completedAt).toBeNull();
+    expect(completedCards(mounted.host)).toHaveLength(0);
+    expect(mounted.host.querySelector('button[aria-label="Completed goals"]')).toBeNull();
+    expect(useUiStore.getState().toasts.map((t) => t.message)).toEqual([
+      'Completed “Run marathon”',
+      'Reopened “Run marathon”',
+    ]);
+    await mounted.unmount();
+  });
+
+  it('100% numeric lands in Completed; toast only on crossing write, not on load', async () => {
+    await db.items.bulkPut([goal('Already saved', 4, 4), goal('Save money', 3, 4)]);
+    const mounted = await mount(<GoalsView />);
+    await waitForText(mounted.host, '4/4');
+    expect(useUiStore.getState().toasts).toEqual([]);
+    expect(completedCards(mounted.host)).toHaveLength(1);
+    expect(headingBadgeTexts(mounted.host)).toContain('1');
+
+    await clickLabelled(mounted.host, 'Increase Save money progress by 1');
+    await waitForText(mounted.host, '0 active');
+    expect(useUiStore.getState().toasts.map((t) => [t.message, t.tone])).toEqual([
+      ['Completed “Save money”', 'success'],
+    ]);
+    expect(completedCards(mounted.host)).toHaveLength(2);
+    expect(headingBadgeTexts(mounted.host)).toContain('2');
+    await mounted.unmount();
+  });
+
+  it('checking the last milestone lands a checklist goal in Completed', async () => {
+    const g = goal('Write book', 0, 1);
+    g.data = { metric: { type: 'checklist' }, horizon: 'month' };
+    const last = createItem({ kind: 'task', title: 'Draft outline', parentId: g.id });
+    const doneChild = createItem({
+      kind: 'task',
+      title: 'Publish draft',
+      parentId: g.id,
+      status: 'done',
+    });
+    const archived = createItem({ kind: 'task', title: 'Old milestone', parentId: g.id });
+    archived.archivedAt = Date.now();
+    await db.items.bulkPut([g, last, doneChild, archived]);
+    const mounted = await mount(<GoalsView />);
+    await waitForText(mounted.host, '1/2');
+    expect(mounted.host.querySelector('button[aria-label="Completed goals"]')).toBeNull();
+
+    const btn = [...mounted.host.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Draft outline',
+    )!;
+    const box = btn.parentElement!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    await act(async () => box.click());
+    await waitForStoredStatus(last.id, 'done');
+    await waitForText(mounted.host, '2/2');
+    expect(mounted.host.textContent).not.toContain('Old milestone');
+    expect(completedCards(mounted.host)).toHaveLength(1);
+    expect(labelledButton(mounted.host, 'Completed goals').getAttribute('aria-expanded')).toBe(
+      'false',
+    );
+    expect(useUiStore.getState().toasts.map((t) => t.message)).toEqual([
+      'Completed “Draft outline”',
+    ]);
+    await mounted.unmount();
+  });
+});
