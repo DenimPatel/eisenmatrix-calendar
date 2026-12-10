@@ -99,6 +99,52 @@ export async function createItemsPersisted(items: Item[], label?: string): Promi
 }
 
 /**
+ * Duplicate an item as a fresh starting point (#183): new ids, status `todo`, and
+ * completion state/history cleared, while kind data, checklist, tags, schedule,
+ * recurrence, reminders and list are kept (shopping starts unpurchased, notes keep
+ * their pin). Subtasks are copied recursively under the clone unless excluded.
+ * The stored row is the source, so an unsaved editor draft is never copied; the
+ * whole copy is one undoable action.
+ */
+export async function cloneItem(
+  item: Item,
+  options?: { includeDescendants?: boolean },
+): Promise<Item> {
+  const stored = (await itemRepo.get(item.id)) ?? item;
+  const descendants =
+    options?.includeDescendants === false ? [] : await itemRepo.collectDescendants(item.id);
+  const now = Date.now();
+  const idMap = new Map<string, string>();
+  const build = (source: Item): Item => {
+    const clone = structuredClone(source);
+    const id = newId();
+    idMap.set(source.id, id);
+    clone.id = id;
+    clone.status = 'todo';
+    clone.completedAt = null;
+    clone.archivedAt = null;
+    clone.occurrences = {};
+    clone.history = [];
+    clone.createdAt = now;
+    clone.updatedAt = now;
+    if (clone.kind === 'shopping') clone.data.purchased = false;
+    return clone;
+  };
+  const clone = build(stored);
+  const copies = descendants.map(build);
+  for (const copy of copies) {
+    if (copy.parentId && idMap.has(copy.parentId)) copy.parentId = idMap.get(copy.parentId)!;
+  }
+  const all = [clone, ...copies];
+  await itemRepo.createMany(all);
+  const undoId = pushUndo(`Duplicate “${stored.title}”`, async () => {
+    await itemRepo.removeMany(all.map((i) => i.id));
+  });
+  toastWithUndo(`Duplicated “${stored.title}”`, undoId);
+  return clone;
+}
+
+/**
  * Add a shopping item, merging into an existing row when the conservative match holds:
  * same list, normalized title (trim/collapse space/lowercase) and same unit
  * (case-insensitive). Archived rows never match; a purchased match is unpurchased

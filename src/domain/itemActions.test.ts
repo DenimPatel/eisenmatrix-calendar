@@ -8,6 +8,7 @@ import {
   adjustNumericGoalCurrent,
   archiveItem,
   archiveItems,
+  cloneItem,
   completeItems,
   createItemsPersisted,
   deleteItem,
@@ -1948,5 +1949,73 @@ describe('addShoppingItem merge', () => {
     const rows = await shoppingRows();
     expect(rows).toHaveLength(1);
     expect(rows[0].data).toMatchObject({ quantity: 3, purchased: false });
+  });
+});
+
+describe('cloneItem (#183)', () => {
+  it('keeps fields, resets status/completion/history, copies subtasks remapped, one undo', async () => {
+    const parent = task('p1', 'Plan');
+    parent.status = 'done';
+    parent.completedAt = 123;
+    parent.tags = ['work'];
+    parent.listId = 'L1';
+    parent.checklist = [{ id: 'c1', text: 'step', done: true }];
+    parent.reminders = [{ id: 'r1', offsetMinutes: -10 }];
+    parent.recurrence = {
+      freq: 'weekly',
+      interval: 1,
+      weekStartsOn: 1,
+      exceptions: [],
+      overrides: {},
+    };
+    parent.occurrences = { '2026-07-13': { status: 'done', completedAt: 1 } };
+    parent.history = [
+      { id: 'h1', timestamp: 1, field: 'Status', oldValue: 'todo', newValue: 'done', user: 'User' },
+    ];
+    await itemRepo.createMany([parent, task('c1', 'Sub', 'p1'), task('g1', 'Deep', 'c1')]);
+    const clone = await cloneItem(parent);
+    expect(clone.id).not.toBe('p1');
+    expect(clone).toMatchObject({
+      title: 'Plan',
+      status: 'todo',
+      completedAt: null,
+      listId: 'L1',
+      tags: ['work'],
+      checklist: parent.checklist,
+      reminders: parent.reminders,
+      recurrence: parent.recurrence,
+    });
+    expect(clone.history).toEqual([]);
+    expect(clone.occurrences).toEqual({});
+    const copies = await itemRepo.children(clone.id);
+    expect(copies.map((c) => c.title)).toEqual(['Sub']);
+    expect(copies[0].parentId).toBe(clone.id);
+    expect((await itemRepo.children(copies[0].id)).map((c) => c.title)).toEqual(['Deep']);
+    expect((await itemRepo.get('p1'))!.status).toBe('done');
+    expect(useUiStore.getState().undoStack.map((e) => e.label)).toEqual(['Duplicate “Plan”']);
+    await useUiStore.getState().undo();
+    expect(await itemRepo.all()).toHaveLength(3);
+  });
+
+  it('resets shopping purchased; keeps note pin; descendants excludable', async () => {
+    const shopItem = {
+      ...createItem({ kind: 'shopping', title: 'Milk' }),
+      id: 's1',
+    } as ShoppingItem;
+    shopItem.data = { quantity: 2, unit: 'L', purchased: true };
+    shopItem.status = 'done';
+    await itemRepo.create(shopItem);
+    const shopClone = await cloneItem(shopItem);
+    expect(shopClone.data).toMatchObject({ quantity: 2, unit: 'L', purchased: false });
+    expect(shopClone.status).toBe('todo');
+    const note = {
+      ...createItem({ kind: 'note', title: 'N', data: { pinned: true } }),
+      id: 'n1',
+    } as Item;
+    await itemRepo.create(note);
+    await itemRepo.create(task('x1', 'Kid', 'n1'));
+    const noteClone = await cloneItem(note, { includeDescendants: false });
+    expect((noteClone as Extract<Item, { kind: 'note' }>).data.pinned).toBe(true);
+    expect(await itemRepo.children(noteClone.id)).toHaveLength(0);
   });
 });
