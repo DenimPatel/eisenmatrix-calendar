@@ -7,6 +7,7 @@ import { CalendarView } from './CalendarView';
 import { itemRepo, settingsRepo } from '@/db/repository';
 import { createItem } from '@/domain/itemFactory';
 import {
+  addDays,
   addMonths,
   addWeeks,
   endOfMonthDate,
@@ -894,12 +895,18 @@ describe('CalendarView kind filter + colour (#159)', () => {
     const m = await mountCalendar(1);
     await selectToday(m.host);
     await waitUntil(() => panelText(m.host).includes('Done task'), 'day panel');
-    await click(kindToggle(m.host, 'Hide Task'));
+    // #180: store kinds [] = all kinds; hiding Task = allow-list every other kind.
+    for (const lbl of ['Event', 'Habit', 'Goal', 'Bill', 'Shopping', 'Note']) {
+      await click(
+        findBtn(m.host, (el) => (el.getAttribute('aria-label') ?? '').endsWith(`${lbl} items`)),
+      );
+    }
     expect(kindToggle(m.host, 'Show Task').getAttribute('aria-pressed')).toBe('false');
     expect(m.host.textContent).not.toContain('Alpha task');
     expect(m.host.textContent).not.toContain('Done task');
     expect(m.host.textContent).toContain('Beta event');
-    expect(kindToggle(m.host, 'Show Task').textContent).toContain('0');
+    // #180 count decision: counts ignore kind/preset filters (hide-completed only).
+    expect(kindToggle(m.host, 'Show Task').textContent).toContain('2');
     const dayDots = m.host.querySelector('[data-testid="day-dots"]');
     expect(dayDots?.querySelectorAll('span.rounded-full')).toHaveLength(2);
     expect(dayDots?.querySelectorAll('span.bg-accent')).toHaveLength(0);
@@ -926,6 +933,133 @@ describe('CalendarView kind filter + colour (#159)', () => {
     expect(titlesIn(dayCell(m.host, todayKey()))).toEqual(['Alpha task', 'Beta event']);
     expect(panelText(m.host)).not.toContain('Done task');
     expect(panelText(m.host)).not.toContain('Cancelled habit');
+    await unmount(m);
+  });
+});
+
+describe('CalendarView shared smart filters (#180 Part B)', () => {
+  const btn = (host: HTMLElement, label: string): HTMLButtonElement =>
+    Array.from(host.querySelectorAll('button')).find(
+      (el) => el.getAttribute('aria-label') === `Filter calendar by date ${label}`,
+    )!;
+  const click = async (el: HTMLElement) => {
+    await act(async () => el.click());
+  };
+  const selectToday = async (host: HTMLElement) =>
+    click(host.querySelector<HTMLElement>(`[aria-label="Select ${todayKey()}"]`)!);
+  const panelText = (host: HTMLElement) =>
+    host.querySelector(`[aria-label="Agenda for ${todayKey()}"]`)?.textContent ?? '';
+  const panelHas = (host: HTMLElement, t: string, expectPresent: boolean) =>
+    expect(panelText(host).includes(t)).toBe(expectPresent);
+
+  beforeEach(async () => {
+    await itemRepo.replaceAll([
+      createItem({ kind: 'task', title: 'Today task', start: todayKey() }),
+      createItem({
+        kind: 'task',
+        title: 'Yesterday task',
+        start: formatISODate(addDays(new Date(), -1)),
+      }),
+      createItem({
+        kind: 'task',
+        title: 'Week task',
+        start: formatISODate(addDays(new Date(), 6)),
+      }),
+      createItem({
+        kind: 'task',
+        title: 'Far task',
+        start: formatISODate(addDays(new Date(), 10)),
+      }),
+      createItem({ kind: 'task', title: 'Doing task', start: todayKey(), status: 'doing' }),
+      createItem({ kind: 'task', title: 'Urgent task', start: todayKey(), urgency: 'high' }),
+    ]);
+    useUiStore.getState().resetFilters();
+  });
+
+  async function seededMounted() {
+    const m = await mountCalendar(1);
+    await waitForOccurrences(m.host, ['Today task']);
+    await selectToday(m.host);
+    await waitUntil(() => panelText(m.host).includes('Today task'), 'day panel');
+    return m;
+  }
+
+  it('store kinds hide tasks in month cells, dots and panel; toggling back shows', async () => {
+    const m = await seededMounted();
+    expect(panelText(m.host)).toContain('Today task');
+    await act(async () => useUiStore.getState().setFilters({ kinds: ['event'] }));
+    await waitUntil(() => !panelText(m.host).includes('Today task'), 'tasks hidden');
+    expect(panelText(m.host)).not.toContain('Today task');
+    expect(m.host.textContent).not.toContain('Today task');
+    expect(m.host.querySelector('[data-testid="day-dots"]')).toBeNull();
+    await act(async () => useUiStore.getState().setFilters({ kinds: [] }));
+    await waitUntil(() => panelText(m.host).includes('Today task'), 'tasks back');
+    expect(m.host.textContent).toContain('Today task');
+    await unmount(m);
+  });
+
+  it('statuses/priorities set in the store apply in Calendar (Lists parity)', async () => {
+    const m = await seededMounted();
+    await act(async () => useUiStore.getState().setFilters({ statuses: ['doing'] }));
+    await waitUntil(() => panelText(m.host).includes('Doing task'), 'status filter');
+    panelHas(m.host, 'Today task', false);
+    panelHas(m.host, 'Doing task', true);
+    await act(async () => useUiStore.getState().setFilters({ statuses: [], priorities: ['high'] }));
+    await waitUntil(() => panelText(m.host).includes('Urgent task'), 'priority filter');
+    panelHas(m.host, 'Urgent task', true);
+    panelHas(m.host, 'Today task', false);
+    await unmount(m);
+  });
+
+  it.each([
+    ['overdue', 'Yesterday task', ['Today task', 'Week task']],
+    ['today', 'Today task', ['Yesterday task', 'Week task']],
+    ['week', 'Week task', ['Yesterday task']],
+    ['nodate', '__none__', ['Today task', 'Yesterday task']],
+  ] as const)(
+    'datePreset %s via header control filters occurrences (boundary today)',
+    async (preset, present, _absent) => {
+      const m = await seededMounted();
+      const labels: Record<string, string> = {
+        overdue: 'Overdue',
+        today: 'Today',
+        week: 'This week',
+        nodate: 'No date',
+      };
+      await click(btn(m.host, labels[preset]));
+      expect(useUiStore.getState().filters.datePreset).toBe(preset);
+      // Panel shows only today's occs: overdue/nodate hide them all; today/week keep them.
+      if (preset === 'today' || preset === 'week') panelHas(m.host, 'Today task', true);
+      else panelHas(m.host, 'Today task', false);
+      // Month cells show own-day items (yesterday/week/far bucket elsewhere).
+      expect(m.host.textContent.includes('Yesterday task')).toBe(present === 'Yesterday task');
+      expect(m.host.textContent.includes('Week task')).toBe(preset === 'week');
+      expect(m.host.textContent.includes('Far task')).toBe(false);
+      await unmount(m);
+    },
+  );
+
+  it('clear-all from Lists chips (resetFilters) restores Calendar', async () => {
+    const m = await seededMounted();
+    await act(async () =>
+      useUiStore
+        .getState()
+        .setFilters({ kinds: ['event'], datePreset: 'overdue', statuses: ['doing'] }),
+    );
+    await waitUntil(() => !panelText(m.host).includes('Today task'), 'filtered out');
+    await act(async () => useUiStore.getState().resetFilters());
+    await waitUntil(() => panelText(m.host).includes('Today task'), 'restored');
+    expect(useUiStore.getState().filters.datePreset).toBeNull();
+    await unmount(m);
+  });
+
+  it('kind toggle counts ignore preset filters (hide-completed only)', async () => {
+    const m = await seededMounted();
+    await act(async () => useUiStore.getState().setFilters({ datePreset: 'overdue' }));
+    const taskToggle = Array.from(m.host.querySelectorAll('button')).find((el) =>
+      (el.getAttribute('aria-label') ?? '').includes('Task items'),
+    )!;
+    expect(taskToggle.textContent).toContain('6');
     await unmount(m);
   });
 });

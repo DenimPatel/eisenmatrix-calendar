@@ -18,6 +18,7 @@ import {
   startOfWeek,
   startOfYear,
   formatTime,
+  todayKey,
 } from '@/lib/date';
 import { useItems, useSetting } from '@/hooks/useData';
 import { useOccurrences } from '@/hooks/useOccurrences';
@@ -27,6 +28,7 @@ import { ItemCard } from '@/features/item/ItemCard';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { createItem } from '@/domain/itemFactory';
+import { matchesFilters } from '@/domain/filters';
 import { KIND_META } from '@/features/item/kindMeta';
 import { cn } from '@/lib/cn';
 import { weekdayLabels } from '@/lib/labels';
@@ -36,6 +38,14 @@ import { DEFAULT_SETTINGS, ITEM_KINDS } from '@/types';
 import type { AppSettings, CalendarMode, ItemKind, Occurrence } from '@/types';
 
 const CALENDAR_MODES: CalendarMode[] = ['day', 'week', 'month', 'year'];
+
+const DATE_PRESETS = [
+  { value: null, label: 'Any date' },
+  { value: 'overdue', label: 'Overdue' },
+  { value: 'today', label: 'Today' },
+  { value: 'week', label: 'This week' },
+  { value: 'nodate', label: 'No date' },
+] as const;
 
 const MONTH_CELL_LIMIT = 3;
 const YEAR_CARD_LIMIT = 5;
@@ -48,6 +58,8 @@ function bucketKeyOf(occ: Occurrence): string {
 export function CalendarView() {
   const items = useItems();
   const openEditor = useUiStore((s) => s.openEditor);
+  const filters = useUiStore((s) => s.filters);
+  const setFilters = useUiStore((s) => s.setFilters);
   const settings = useSetting<AppSettings>('app', DEFAULT_SETTINGS);
   const weekStartsOn = settings.weekStartsOn ?? DEFAULT_SETTINGS.weekStartsOn;
   const [currentDate, setCurrentDate] = useState(new Date());
@@ -80,7 +92,6 @@ export function CalendarView() {
   const [expandedDay, setExpandedDay] = useState<string | null>(null);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [jumpValue, setJumpValue] = useState(() => formatISODate(new Date()));
-  const [hiddenKinds, setHiddenKinds] = useState<Set<ItemKind>>(() => new Set());
   const [hideCompleted, setHideCompleted] = useState(false);
 
   useEffect(() => {
@@ -111,31 +122,37 @@ export function CalendarView() {
 
   const occurrences = useOccurrences(items, interval.from, interval.to);
 
-  // #159: filter before ALL bucketing (month/week cells, mobile dots, day
-  // panel, Day agenda, Year cards) so hidden occs vanish everywhere incl. counts.
-  const visibleOccurrences = useMemo(
-    () =>
-      occurrences.filter(
-        (occ) =>
-          !hiddenKinds.has(occ.item.kind) &&
-          !(hideCompleted && (occ.status === 'done' || occ.status === 'cancelled')),
-      ),
-    [occurrences, hiddenKinds, hideCompleted],
-  );
+  // #180/#159: one pipeline over occurrences. The shared store predicate
+  // (kinds/statuses/priorities/tags + date presets, Lists ↔ Calendar) judges
+  // each occurrence by its occKey (bucketKey via occKey fallback chain in
+  // matchesFilters uses the passed occKey); #159 hide-completed composes on top.
+  // Store kinds: empty = all kinds; a non-empty set allows only those kinds.
+  const visibleOccurrences = useMemo(() => {
+    const today = todayKey();
+    return occurrences.filter(
+      (occ) =>
+        matchesFilters(occ.item, filters, occ.occKey, today) &&
+        !(hideCompleted && (occ.status === 'done' || occ.status === 'cancelled')),
+    );
+  }, [occurrences, filters, hideCompleted]);
 
+  // Decision (#180): toggle counts preserve #159 semantics — occurrences after
+  // hide-completed only, kind-agnostic (and preset/kind/status-agnostic), so a
+  // hidden kind still shows its count; pinned by tests.
   const kindCounts = useMemo(() => {
     const counts = new Map<ItemKind, number>();
-    for (const occ of visibleOccurrences)
+    for (const occ of occurrences) {
+      if (hideCompleted && (occ.status === 'done' || occ.status === 'cancelled')) continue;
       counts.set(occ.item.kind, (counts.get(occ.item.kind) ?? 0) + 1);
+    }
     return counts;
-  }, [visibleOccurrences]);
+  }, [occurrences, hideCompleted]);
 
   const toggleKind = (kind: ItemKind) =>
-    setHiddenKinds((prev) => {
-      const next = new Set(prev);
-      if (next.has(kind)) next.delete(kind);
-      else next.add(kind);
-      return next;
+    setFilters({
+      kinds: filters.kinds.includes(kind)
+        ? filters.kinds.filter((k) => k !== kind)
+        : [...filters.kinds, kind],
     });
 
   const byDay = useMemo(() => {
@@ -268,7 +285,7 @@ export function CalendarView() {
         <span className="text-xs font-semibold text-muted">Kinds</span>
         {ITEM_KINDS.map((kind) => {
           const meta = KIND_META[kind];
-          const on = !hiddenKinds.has(kind);
+          const on = !filters.kinds.length || filters.kinds.includes(kind);
           return (
             <button
               key={kind}
@@ -306,6 +323,28 @@ export function CalendarView() {
         >
           Hide completed
         </button>
+        <span className="flex items-center gap-1">
+          <span className="text-xs font-semibold text-muted">Date</span>
+          <span className="flex rounded-lg border border-border p-0.5">
+            {DATE_PRESETS.map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                aria-pressed={filters.datePreset === preset.value}
+                aria-label={`Filter calendar by date ${preset.label}`}
+                onClick={() => setFilters({ datePreset: preset.value })}
+                className={cn(
+                  'rounded-md px-2 py-0.5 text-xs font-medium',
+                  filters.datePreset === preset.value
+                    ? 'bg-accent text-accent-fg'
+                    : 'text-muted hover:text-fg',
+                )}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </span>
+        </span>
       </div>
 
       {mode === 'year' ? (
