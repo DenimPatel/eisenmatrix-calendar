@@ -46,7 +46,26 @@ const WEEKDAYS: Record<string, number> = {
   sat: 6,
 };
 
-const WEEKDAY_PATTERN = 'sun|mon|tue|wed|thu|fri|sat';
+const WEEKDAY_PATTERN =
+  'sunday|sun|monday|mon|tuesday|tue|wednesday|wed|thursday|thu|friday|fri|saturday|sat';
+
+const MONTHS: Record<string, number> = {
+  jan: 0,
+  feb: 1,
+  mar: 2,
+  apr: 3,
+  may: 4,
+  jun: 5,
+  jul: 6,
+  aug: 7,
+  sep: 8,
+  oct: 9,
+  nov: 10,
+  dec: 11,
+};
+
+const MONTH_PATTERN =
+  'january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sept|sep|october|oct|november|nov|december|dec';
 
 function collapse(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
@@ -56,7 +75,10 @@ const TAIL_SCHEDULE_RE = new RegExp(
   `\\b(?:today|tomorrow|tmr|tonight|next\\s+week|next\\s+month|in\\s+\\d+\\s+(?:days?|weeks?|months?))\\b` +
     `|\\b\\d{4}-\\d{2}-\\d{2}\\b` +
     `|\\b(?:at\\s+)?\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)\\b` +
-    `|\\b(?:at\\s+)?(?:[01]?\\d|2[0-3]):[0-5]\\d\\b`,
+    `|\\b(?:at\\s+)?(?:[01]?\\d|2[0-3]):[0-5]\\d\\b` +
+    `|\\b${MONTH_PATTERN}\\s+\\d{1,2}(?:st|nd|rd|th)?\\b` +
+    `|\\b\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH_PATTERN}\\b` +
+    `|\\bnext\\s+(?:${WEEKDAY_PATTERN})\\b`,
   'gi',
 );
 
@@ -79,6 +101,35 @@ function nextMonthDay(from: Date, day: number): Date {
     next.getFullYear(),
     next.getMonth(),
     clampDayOfMonth(next.getFullYear(), next.getMonth(), day),
+  );
+}
+
+function monthIndex(name: string): number {
+  const key = name
+    .toLowerCase()
+    .replace(/^sept$/, 'sep')
+    .slice(0, 3);
+  return MONTHS[key];
+}
+
+/** Nearest local date for a month+day: this year if still ahead, else next year. */
+function nextMonthNamedDay(from: Date, monthIndexValue: number, day: number): Date {
+  const d = startOfDay(from);
+  const candidate = new Date(
+    d.getFullYear(),
+    monthIndexValue,
+    clampDayOfMonth(d.getFullYear(), monthIndexValue, day),
+  );
+  if (candidate > d)
+    return new Date(
+      d.getFullYear(),
+      monthIndexValue,
+      clampDayOfMonth(d.getFullYear(), monthIndexValue, day),
+    );
+  return new Date(
+    d.getFullYear() + 1,
+    monthIndexValue,
+    clampDayOfMonth(d.getFullYear() + 1, monthIndexValue, day),
   );
 }
 
@@ -337,10 +388,50 @@ export function parseQuickAdd(input: string, now = new Date()): QuickAddResult {
     working = working.replace(isoMatch[0], ' ');
   }
 
+  // Month names always need a day number, so "may call mom" stays a title.
+  if (!dateKey) {
+    const monthFirst = new RegExp(
+      `\\b(${MONTH_PATTERN})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:\\s*,?\\s*(\\d{4}))?\\b`,
+      'i',
+    ).exec(working);
+    const dayFirst = new RegExp(
+      `\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(${MONTH_PATTERN})\\.?\\s*,?\\s*(\\d{4})?\\b`,
+      'i',
+    ).exec(working);
+    const found = monthFirst
+      ? {
+          month: monthFirst[1],
+          day: Number(monthFirst[2]),
+          year: monthFirst[3] ? Number(monthFirst[3]) : undefined,
+          match: monthFirst[0],
+        }
+      : dayFirst
+        ? {
+            month: dayFirst[2],
+            day: Number(dayFirst[1]),
+            year: dayFirst[3] ? Number(dayFirst[3]) : undefined,
+            match: dayFirst[0],
+          }
+        : null;
+    if (found) {
+      const monthIdx = monthIndex(found.month);
+      const day = found.day;
+      if (monthIdx >= 0 && day >= 1 && day <= 31) {
+        const year = found.year ?? now.getFullYear();
+        if (found.year) {
+          dateKey = formatISODate(new Date(year, monthIdx, clampDayOfMonth(year, monthIdx, day)));
+        } else {
+          dateKey = formatISODate(nextMonthNamedDay(now, monthIdx, day));
+        }
+        working = working.replace(found.match, ' ');
+      }
+    }
+  }
+
   if (!dateKey) {
     const nextWeekdayMatch = new RegExp(`\\bnext\\s+(${WEEKDAY_PATTERN})\\b`, 'i').exec(working);
     if (nextWeekdayMatch) {
-      const target = nextWeekday(now, WEEKDAYS[nextWeekdayMatch[1].toLowerCase()]);
+      const target = nextWeekday(now, WEEKDAYS[nextWeekdayMatch[1].toLowerCase().slice(0, 3)]);
       dateKey = formatISODate(target);
       working = working.replace(nextWeekdayMatch[0], ' ');
     }
@@ -364,6 +455,23 @@ export function parseQuickAdd(input: string, now = new Date()): QuickAddResult {
 
   // List alias: #groceries becomes a tag; derive a list name for shopping.
   if (tags.includes('groceries') || isBuy) listName = 'Groceries';
+
+  // Bare quantities without a unit: "x2 milk", "milk x2", "2 x milk"; a plain
+  // number only counts in shopping context, so "no 2" stays a title.
+  if (quantity === undefined) {
+    const xMatch =
+      /\bx\s*(\d+(?:\.\d+)?)\b/i.exec(working) ?? /\b(\d+(?:\.\d+)?)\s*x\b/i.exec(working);
+    if (xMatch) {
+      quantity = Number(xMatch[1]);
+      working = working.replace(xMatch[0], ' ');
+    } else if (isBuy || tags.includes('groceries') || tags.includes('shopping')) {
+      const bare = /\b(\d+(?:\.\d+)?)\b/.exec(working);
+      if (bare) {
+        quantity = Number(bare[1]);
+        working = working.replace(bare[0], ' ');
+      }
+    }
+  }
 
   // Kind inference
   let kind: ItemKind = explicitKind ?? 'task';
