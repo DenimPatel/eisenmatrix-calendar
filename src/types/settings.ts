@@ -1,5 +1,13 @@
 export type ThemePreference = 'system' | 'light' | 'dark';
 
+/** Root font-size scaling: normal (100%), large (112.5%), xl (125%). */
+export type TextSizePreference = 'normal' | 'large' | 'xl';
+
+/** Unknown/legacy values (blobs predating `textSize`) fall back to `normal`. */
+export function normalizeTextSize(value: unknown): TextSizePreference {
+  return value === 'large' || value === 'xl' ? value : 'normal';
+}
+
 export type CalendarMode = 'day' | 'week' | 'month' | 'year';
 
 export interface Settings {
@@ -14,6 +22,7 @@ export interface PaletteRecent {
 
 export interface AppSettings {
   theme: ThemePreference;
+  textSize: TextSizePreference;
   weekStartsOn: 0 | 1;
   digestEnabled: boolean;
   /** `HH:mm` local time for the daily digest. */
@@ -43,6 +52,7 @@ export interface AppSettings {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',
+  textSize: 'normal',
   weekStartsOn: 1,
   digestEnabled: false,
   digestTime: '08:00',

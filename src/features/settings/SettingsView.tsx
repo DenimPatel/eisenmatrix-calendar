@@ -43,6 +43,7 @@ import {
   type AppSettings,
   type Item,
   type List,
+  type TextSizePreference,
   type ThemePreference,
 } from '@/types';
 import { traceFailure } from '@/lib/failureTrace';
@@ -119,6 +120,8 @@ export function SettingsView() {
   );
   const theme = useUiStore((s) => s.theme);
   const setTheme = useUiStore((s) => s.setTheme);
+  const textSize = useUiStore((s) => s.textSize);
+  const setTextSize = useUiStore((s) => s.setTextSize);
   const pushToast = useUiStore((s) => s.pushToast);
   const setHelpOpen = useUiStore((s) => s.setHelpOpen);
   const [strategy, setStrategy] = useState<ImportStrategy>('skip');
@@ -453,6 +456,19 @@ export function SettingsView() {
             ))}
           </div>
         </Field>
+        <div className="mt-3">
+          <Field label="Text size">
+            <Select
+              value={textSize}
+              onChange={(e) => setTextSize(e.target.value as TextSizePreference)}
+              options={[
+                { value: 'normal', label: 'Normal' },
+                { value: 'large', label: 'Large' },
+                { value: 'xl', label: 'Extra-large' },
+              ]}
+            />
+          </Field>
+        </div>
         <div className="mt-3">
           <Field label="Default view">
             <Select

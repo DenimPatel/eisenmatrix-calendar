@@ -1,5 +1,12 @@
 import { create } from 'zustand';
-import type { AppSettings, Item, ItemKind, ItemStatus, ThemePreference } from '@/types';
+import type {
+  AppSettings,
+  Item,
+  ItemKind,
+  ItemStatus,
+  TextSizePreference,
+  ThemePreference,
+} from '@/types';
 import { DEFAULT_SETTINGS } from '@/types';
 import { itemRepo, settingsRepo } from '@/db/repository';
 import { newId } from '@/lib/id';
@@ -56,6 +63,7 @@ export interface OverlayState {
 
 interface UiState {
   theme: ThemePreference;
+  textSize: TextSizePreference;
   sidebarCollapsed: boolean;
   commandOpen: boolean;
   quickAddOpen: boolean;
@@ -68,6 +76,7 @@ interface UiState {
   undoStack: UndoEntry[];
 
   setTheme: (theme: ThemePreference) => void;
+  setTextSize: (textSize: TextSizePreference) => void;
   toggleSidebar: () => void;
   setCommandOpen: (open: boolean) => void;
   setQuickAddOpen: (open: boolean) => void;
@@ -172,6 +181,7 @@ function resumeToastTimer(id: string): void {
 
 export const useUiStore = create<UiState>((set, get) => ({
   theme: 'system',
+  textSize: 'normal',
   sidebarCollapsed: false,
   commandOpen: false,
   quickAddOpen: false,
@@ -184,6 +194,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   undoStack: [],
 
   setTheme: (theme) => set({ theme }),
+  setTextSize: (textSize) => set({ textSize }),
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
   setCommandOpen: (commandOpen) => set({ commandOpen }),
   setQuickAddOpen: (quickAddOpen) => set({ quickAddOpen }),
