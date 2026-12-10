@@ -53,6 +53,8 @@ async function waitFor(pred: () => boolean | Promise<boolean>) {
 const options = (host: HTMLElement) => Array.from(host.querySelectorAll('[role="option"]'));
 const optionWith = (host: HTMLElement, text: string) =>
   options(host).find((el) => el.textContent?.includes(text));
+
+const scrollCalls: { el: HTMLElement; opts: ScrollIntoViewOptions | undefined }[] = [];
 const selectedIn = (host: HTMLElement, g: string) =>
   host.querySelector(`[data-group="${g}"] [aria-selected="true"]`)?.textContent;
 async function setQuery(host: HTMLElement, value: string) {
@@ -78,6 +80,16 @@ const waitForRecent = (itemId: string) =>
 beforeEach(async () => {
   await db.items.clear();
   await db.settings.clear();
+  scrollCalls.length = 0;
+  const proto = HTMLElement.prototype as HTMLElement & {
+    scrollIntoView?: (arg?: boolean | ScrollIntoViewOptions) => void;
+  };
+  proto.scrollIntoView = function (this: HTMLElement, arg?: boolean | ScrollIntoViewOptions) {
+    scrollCalls.push({
+      el: this,
+      opts: typeof arg === 'object' ? arg : undefined,
+    });
+  };
   useUiStore.setState({ commandOpen: false, quickAddOpen: false, helpOpen: false });
   useUiStore.getState().closeEditor();
 });
@@ -209,5 +221,77 @@ describe('CommandPalette', () => {
         .reverse()
         .map((i) => i.id),
     );
+  });
+
+  it('finds item #205 by token search and opens it with Enter', async () => {
+    const seeded = [];
+    for (let i = 1; i <= 205; i++) {
+      seeded.push(
+        await seed({
+          title: `Bulk ${i}`,
+          notes: i === 205 ? 'needle205 banana' : `bulk ${i}`,
+          tags: i === 205 ? ['needle205'] : [],
+        }),
+      );
+    }
+    const target = seeded[204];
+    // Ungrouped empty query renders at most 40 rows, so #205 can only be
+    // reached via filtered search — exactly the path the slice(0,200) cap broke.
+    useUiStore.setState({ commandOpen: true });
+    const m = await mountCommandPalette();
+    await setQuery(m.host, 'needle205');
+    await waitFor(() => optionWith(m.host, 'Bulk 205') !== undefined);
+    expect(optionWith(m.host, 'Bulk 205')).toBeDefined();
+    await press(m.host, 'Enter');
+    await waitForRecent(target.id);
+    expect(useUiStore.getState().editor.item?.id).toBe(target.id);
+    expect(useUiStore.getState().commandOpen).toBe(false);
+    await m.unmount();
+  });
+
+  it('resolves recents for items beyond the old 200 cap', async () => {
+    const seeded = [];
+    for (let i = 1; i <= 205; i++) seeded.push(await seed({ title: `Bulk ${i}` }));
+    const target = seeded[204];
+    await settingsRepo.set('app', {
+      ...DEFAULT_SETTINGS,
+      paletteRecents: [{ itemId: target.id, at: 1 }],
+    });
+    useUiStore.setState({ commandOpen: true });
+    const m = await mountCommandPalette();
+    await waitFor(
+      () =>
+        m.host.querySelector('[data-group="Recent"]')?.textContent?.includes('Bulk 205') ?? false,
+    );
+    expect(m.host.querySelector('[data-group="Recent"]')?.textContent).toContain('Bulk 205');
+    await m.unmount();
+  });
+
+  it('scrolls the active row into view on ArrowDown and clears scroll on typing', async () => {
+    await seed({ title: 'ScrollAlpha' });
+    await seed({ title: 'ScrollBeta' });
+    useUiStore.setState({ commandOpen: true });
+    const m = await mountCommandPalette();
+    await waitFor(() => optionWith(m.host, 'ScrollAlpha') !== undefined);
+
+    scrollCalls.length = 0;
+    await press(m.host, 'ArrowDown', 3);
+    await act(async () => void (await sleep(10)));
+    expect(scrollCalls.length).toBeGreaterThan(0);
+    const last = scrollCalls[scrollCalls.length - 1];
+    expect(last.el.getAttribute('aria-selected')).toBe('true');
+    expect(last.opts).toMatchObject({ block: 'nearest' });
+    expect(last.opts?.behavior).not.toBe('smooth');
+
+    // Typing resets to the first row and re-scrolls to it.
+    scrollCalls.length = 0;
+    await setQuery(m.host, 'ScrollBeta');
+    await waitFor(() => optionWith(m.host, 'ScrollBeta') !== undefined);
+    await act(async () => void (await sleep(10)));
+    expect(scrollCalls.length).toBeGreaterThan(0);
+    const afterType = scrollCalls[scrollCalls.length - 1];
+    expect(afterType.el.textContent).toContain('ScrollBeta');
+    expect(afterType.el.getAttribute('aria-selected')).toBe('true');
+    await m.unmount();
   });
 });

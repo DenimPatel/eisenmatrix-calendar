@@ -41,7 +41,8 @@ function itemCommand(item: Item, prefix: 'item' | 'recent', open: (item: Item) =
     group: prefix === 'recent' ? 'Recent' : 'Items',
     label: item.title || 'Untitled',
     hint: [kind, date, status, ...tags].filter(Boolean).join(' · '),
-    searchText: `${item.title} ${item.notes} ${tags.join(' ')} ${item.kind} ${kind} ${item.status} ${status}`,
+    searchText:
+      `${item.title} ${item.notes} ${tags.join(' ')} ${item.kind} ${kind} ${item.status} ${status}`.toLowerCase(),
     run: () => open(item),
   };
 }
@@ -60,7 +61,6 @@ export function CommandPalette() {
   const navigate = useNavigate();
   const items = useItems();
   const settings = useSetting<AppSettings>('app', DEFAULT_SETTINGS);
-  const reachableItems = useMemo(() => items.slice(0, 200), [items]);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
@@ -106,14 +106,12 @@ export function CommandPalette() {
         run: () => setHelpOpen(true),
       },
     ];
-    const itemCommands: Command[] = reachableItems.map((item) =>
-      itemCommand(item, 'item', openEditor),
-    );
+    const itemCommands: Command[] = items.map((item) => itemCommand(item, 'item', openEditor));
     return [...navCommands, ...createCommands, ...themeCommands, ...helpCommands, ...itemCommands];
-  }, [reachableItems, navigate, openEditor, setTheme, setHelpOpen]);
+  }, [items, navigate, openEditor, setTheme, setHelpOpen]);
 
   const recentCommands = useMemo<Command[]>(() => {
-    const byId = new Map(reachableItems.map((item) => [item.id, item]));
+    const byId = new Map(items.map((item) => [item.id, item]));
     const seen = new Set<string>();
     const out: Command[] = [];
     for (const recent of sanitizeRecents(settings.paletteRecents)) {
@@ -124,7 +122,7 @@ export function CommandPalette() {
       if (out.length === 5) break;
     }
     return out;
-  }, [reachableItems, settings.paletteRecents, openEditor]);
+  }, [items, settings.paletteRecents, openEditor]);
 
   const filtered = useMemo(() => {
     const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -149,6 +147,13 @@ export function CommandPalette() {
   useEffect(() => {
     setActive(0);
   }, [query]);
+
+  useEffect(() => {
+    if (!open || !listRef.current) return;
+    listRef.current
+      .querySelector(`[id="${CSS.escape(filtered[active]?.id ?? '')}"]`)
+      ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+  }, [open, active, filtered]);
 
   const runCommand = (command: Command | undefined) => {
     if (!command) return;
