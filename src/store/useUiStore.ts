@@ -1,5 +1,7 @@
 import { create } from 'zustand';
-import type { Item, ItemKind, ItemStatus, ThemePreference } from '@/types';
+import type { AppSettings, Item, ItemKind, ItemStatus, ThemePreference } from '@/types';
+import { DEFAULT_SETTINGS } from '@/types';
+import { itemRepo, settingsRepo } from '@/db/repository';
 import { newId } from '@/lib/id';
 
 export interface ToastAction {
@@ -122,6 +124,21 @@ interface ToastTimer {
 
 const toastTimers = new Map<string, ToastTimer>();
 
+/** Best-effort: remember a persisted item as most-recently opened (drafts are skipped). */
+async function recordPaletteRecent(itemId: string): Promise<void> {
+  try {
+    if (!(await itemRepo.get(itemId))) return;
+    const settings = await settingsRepo.get<AppSettings>('app', DEFAULT_SETTINGS);
+    const prev = (Array.isArray(settings.paletteRecents) ? settings.paletteRecents : []).filter(
+      (r) => typeof r?.itemId === 'string' && typeof r?.at === 'number' && r.itemId !== itemId,
+    );
+    const next = [{ itemId, at: Date.now() }, ...prev].slice(0, 5);
+    await settingsRepo.merge<AppSettings>('app', { paletteRecents: next }, DEFAULT_SETTINGS);
+  } catch {
+    return;
+  }
+}
+
 function removeToastTimer(id: string): void {
   const entry = toastTimers.get(id);
   if (entry?.timer) clearTimeout(entry.timer);
@@ -184,8 +201,10 @@ export const useUiStore = create<UiState>((set, get) => ({
     return stack.length > 0 && stack[stack.length - 1] === id;
   },
 
-  openEditor: (item, occurrenceKey = null, splitMode = 'all') =>
-    set({ editor: { open: true, item, occurrenceKey, splitMode } }),
+  openEditor: (item, occurrenceKey = null, splitMode = 'all') => {
+    set({ editor: { open: true, item, occurrenceKey, splitMode } });
+    void recordPaletteRecent(item.id);
+  },
   closeEditor: () =>
     set({ editor: { open: false, item: null, occurrenceKey: null, splitMode: 'all' } }),
 
