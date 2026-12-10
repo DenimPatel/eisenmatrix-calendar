@@ -7,7 +7,7 @@ import {
   startOfDay,
   endOfDay,
 } from '@/lib/date';
-import { useUiStore } from '@/store/useUiStore';
+import { useUiStore, UNDO_TOAST_DURATION_MS } from '@/store/useUiStore';
 import {
   expandOccurrences,
   hasOccurrenceOnOrAfter,
@@ -43,6 +43,7 @@ function toastWithUndo(message: string, undoId: string) {
   useUiStore.getState().pushToast({
     message,
     tone: 'info',
+    duration: UNDO_TOAST_DURATION_MS,
     actionLabel: 'Undo',
     onAction: async () => {
       const did = await useUiStore.getState().undo(undoId);

@@ -11,6 +11,12 @@ export interface Toast {
   duration: number;
 }
 
+export const TOAST_DURATION_MS = 4000;
+/** Actionable (Undo/destructive) toasts: long enough to read and tap Undo. */
+export const UNDO_TOAST_DURATION_MS = 10_000;
+/** Visible stack cap; overflow dismisses the oldest toast, never an undo entry. */
+export const MAX_VISIBLE_TOASTS = 3;
+
 export interface UndoEntry {
   id: string;
   label: string;
@@ -75,6 +81,8 @@ interface UiState {
 
   pushToast: (toast: Omit<Toast, 'id' | 'duration'> & { duration?: number }) => string;
   dismissToast: (id: string) => void;
+  pauseToast: (id: string) => void;
+  resumeToast: (id: string) => void;
   pushUndo: (entry: Omit<UndoEntry, 'id'>) => string;
   undo: (id?: string) => Promise<boolean>;
   clearUndo: () => void;
@@ -97,6 +105,46 @@ export function isOverlayOpen(state: OverlayState): boolean {
     state.helpOpen ||
     state.editor.open
   );
+}
+
+interface ToastTimer {
+  deadline: number;
+  remaining: number;
+  timer: ReturnType<typeof setTimeout> | null;
+  paused: boolean;
+}
+
+const toastTimers = new Map<string, ToastTimer>();
+
+function removeToastTimer(id: string): void {
+  const entry = toastTimers.get(id);
+  if (entry?.timer) clearTimeout(entry.timer);
+  toastTimers.delete(id);
+}
+
+function scheduleToast(id: string, ms: number): void {
+  const existing = toastTimers.get(id);
+  if (existing?.timer) clearTimeout(existing.timer);
+  const timer = setTimeout(() => {
+    toastTimers.delete(id);
+    useUiStore.getState().dismissToast(id);
+  }, ms);
+  toastTimers.set(id, { deadline: Date.now() + ms, remaining: ms, timer, paused: false });
+}
+
+function pauseToastTimer(id: string): void {
+  const entry = toastTimers.get(id);
+  if (!entry || entry.paused) return;
+  entry.remaining = Math.max(0, entry.deadline - Date.now());
+  if (entry.timer) clearTimeout(entry.timer);
+  entry.timer = null;
+  entry.paused = true;
+}
+
+function resumeToastTimer(id: string): void {
+  const entry = toastTimers.get(id);
+  if (!entry || !entry.paused) return;
+  scheduleToast(id, entry.remaining);
 }
 
 export const useUiStore = create<UiState>((set, get) => ({
@@ -140,17 +188,27 @@ export const useUiStore = create<UiState>((set, get) => ({
 
   pushToast: (toast) => {
     const id = newId();
-    const duration = toast.duration ?? 4000;
-    set((s) => ({
-      toasts: [...s.toasts, { ...toast, id, duration }],
-    }));
-    if (duration > 0) {
-      setTimeout(() => get().dismissToast(id), duration);
+    // Actionable toasts default long; an explicit duration (incl. 0 = sticky) always wins.
+    const duration =
+      toast.duration ?? (toast.onAction ? UNDO_TOAST_DURATION_MS : TOAST_DURATION_MS);
+    const next = [...get().toasts, { ...toast, id, duration }];
+    // Oldest-first cap on the visible stack only; the undo stack keeps its entries.
+    for (const evicted of next.splice(0, Math.max(0, next.length - MAX_VISIBLE_TOASTS))) {
+      removeToastTimer(evicted.id);
     }
+    set({ toasts: next });
+    if (duration > 0) scheduleToast(id, duration);
     return id;
   },
 
-  dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+  dismissToast: (id) => {
+    removeToastTimer(id);
+    set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+  },
+
+  pauseToast: (id) => pauseToastTimer(id),
+
+  resumeToast: (id) => resumeToastTimer(id),
 
   pushUndo: (entry) => {
     const full: UndoEntry = { ...entry, id: newId() };
