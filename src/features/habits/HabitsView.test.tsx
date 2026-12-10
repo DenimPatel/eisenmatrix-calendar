@@ -59,7 +59,7 @@ async function waitForHeatmap(host: HTMLElement, title: string): Promise<HTMLEle
       await new Promise((resolve) => setTimeout(resolve, 5));
     });
     const grid = host.querySelector<HTMLElement>(
-      `[role="img"][aria-label="${title} completion heatmap"]`,
+      `[role="group"][aria-label="${title} completion heatmap"]`,
     );
     if (grid?.children.length === DAYS) return grid;
   }
@@ -91,7 +91,7 @@ function weekdayHeader(host: HTMLElement): string[] {
 }
 
 function heatmapDayKeys(host: HTMLElement): string[] {
-  const grid = host.querySelector<HTMLElement>('[role="img"]');
+  const grid = host.querySelector<HTMLElement>('[role="group"]');
   return grid
     ? Array.from(grid.children).map((el) => (el.getAttribute('title') ?? '').split(':')[0])
     : [];
@@ -116,6 +116,26 @@ async function waitForMarkToday(host: HTMLElement, label: string): Promise<HTMLB
     if (button) return button;
   }
   throw new Error(`mark-today never became ${label}`);
+}
+
+async function waitForAriaLabel(host: HTMLElement, prefix: string): Promise<HTMLButtonElement> {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    const button = host.querySelector<HTMLButtonElement>(`button[aria-label^="${prefix}"]`);
+    if (button) return button;
+  }
+  throw new Error(`button ${prefix} never appeared`);
+}
+
+function heatmapCell(host: HTMLElement, title: string, key: string): HTMLElement | undefined {
+  const grid = host.querySelector<HTMLElement>(
+    `[role="group"][aria-label="${title} completion heatmap"]`,
+  );
+  return Array.from(grid?.children ?? []).find((el) =>
+    (el.getAttribute('title') ?? '').startsWith(`${key}:`),
+  ) as HTMLElement | undefined;
 }
 
 describe('HabitsView mark today', () => {
@@ -181,7 +201,7 @@ describe('HabitsView empty heatmap cells', () => {
   it('uses a token that differs from the card surface for empty cells', async () => {
     const mounted = await mountHabits(1);
     const grid = mounted.host.querySelector<HTMLElement>(
-      `[role="img"][aria-label="${mounted.title} completion heatmap"]`,
+      `[role="group"][aria-label="${mounted.title} completion heatmap"]`,
     );
     expect(grid).not.toBeNull();
     const emptyCells = Array.from(grid!.children).filter((el) =>
@@ -302,6 +322,87 @@ describe('HabitsView due-today progress', () => {
           `button[aria-label="Not scheduled today: ${mondayTitle}"]`,
         )?.disabled,
       ).toBe(true);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      host.remove();
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('HabitsView heatmap backfill', () => {
+  it('backfills a missed day from the heatmap, updates streak, and re-click undoes only that day', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      vi.setSystemTime(new Date('2026-07-22T12:00:00'));
+      const title = `Stretch ${++habitSeq}`;
+      await itemRepo.create({
+        ...createItem({ kind: 'habit', title, start: '2026-07-20' }),
+        occurrences: { '2026-07-20': { status: 'done', completedAt: 1 } },
+      });
+      await settingsRepo.set('app', { ...DEFAULT_SETTINGS, weekStartsOn: 1 });
+      await act(async () => {
+        root.render(<HabitsView />);
+      });
+      await waitForHeatmap(host, title);
+
+      const complete = await waitForAriaLabel(host, 'Complete 2026-07-21');
+      expect(complete.getAttribute('aria-pressed')).toBe('false');
+      expect(heatmapCell(host, title, '2026-07-23')?.tagName).toBe('DIV');
+      await act(async () => {
+        complete.click();
+      });
+      const undo = await waitForAriaLabel(host, 'Undo 2026-07-21');
+      expect(undo.getAttribute('aria-pressed')).toBe('true');
+
+      let stored = (await db.items.toArray())[0];
+      expect(stored.occurrences['2026-07-21']?.status).toBe('done');
+
+      await act(async () => {
+        undo.click();
+      });
+      await waitForAriaLabel(host, 'Complete 2026-07-21');
+      stored = (await db.items.toArray())[0];
+      expect(stored.occurrences['2026-07-21']?.status).not.toBe('done');
+      expect(stored.occurrences['2026-07-20']?.status).toBe('done');
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      host.remove();
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps future, non-scheduled, and older-than-7-days cells non-interactive', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      vi.setSystemTime(new Date('2026-07-21T12:00:00'));
+      const title = `Stretch ${++habitSeq}`;
+      const base = createItem({ kind: 'habit', title, start: '2026-07-06' });
+      await itemRepo.create({
+        ...base,
+        recurrence: { ...base.recurrence!, freq: 'weekly', byWeekday: [1] },
+      });
+      await settingsRepo.set('app', { ...DEFAULT_SETTINGS, weekStartsOn: 1 });
+      await act(async () => {
+        root.render(<HabitsView />);
+      });
+      await waitForHeatmap(host, title);
+
+      expect(heatmapCell(host, title, '2026-07-20')?.tagName).toBe('BUTTON');
+      expect(host.querySelector(`button[aria-label^="Complete 2026-07-20"]`)).not.toBeNull();
+      for (const key of ['2026-07-13', '2026-07-21', '2026-07-18', '2026-07-26']) {
+        expect(heatmapCell(host, title, key)?.tagName).toBe('DIV');
+      }
     } finally {
       await act(async () => {
         root.unmount();

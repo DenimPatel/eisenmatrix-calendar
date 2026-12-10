@@ -8,7 +8,7 @@ import { Badge } from '@/components/ui/Badge';
 import { createItem } from '@/domain/itemFactory';
 import { expandOccurrences } from '@/domain/recurrence';
 import { habitStreak } from '@/domain/stats';
-import { toggleHabitOccurrence } from '@/domain/itemActions';
+import { toggleHabitOccurrence, toggleHabitOccurrenceOn } from '@/domain/itemActions';
 import {
   addDays,
   endOfDay,
@@ -62,6 +62,7 @@ export function HabitsView() {
     [items],
   );
   const today = todayKey();
+  const backfillFrom = formatISODate(addDays(new Date(), -7));
 
   const windowStart = useMemo(
     () => addDays(startOfWeek(new Date(), weekStartsOn), -(WEEKS - 1) * 7),
@@ -93,6 +94,7 @@ export function HabitsView() {
         return {
           habit,
           doneByDay,
+          scheduled: new Set(occurrences.map((occ) => occ.occKey)),
           streak: habitStreak(habit),
           scheduledToday: occurrences.some((occ) => occ.occKey === today),
         };
@@ -150,7 +152,7 @@ export function HabitsView() {
         />
       ) : (
         <div className="space-y-4">
-          {habitData.map(({ habit, doneByDay, streak, scheduledToday }) => {
+          {habitData.map(({ habit, doneByDay, scheduled, streak, scheduledToday }) => {
             const doneToday = (doneByDay.get(today) ?? 0) >= Math.max(1, habit.data.target.count);
             return (
               <div key={habit.id} className="card p-4">
@@ -217,17 +219,36 @@ export function HabitsView() {
                     </div>
                     <div
                       className="grid w-max grid-flow-col grid-rows-7 gap-1"
-                      role="img"
+                      role="group"
                       aria-label={`${habit.title} completion heatmap`}
                     >
                       {days.map((day) => {
                         const key = formatISODate(day);
                         const count = doneByDay.get(key) ?? 0;
+                        const actionable =
+                          scheduled.has(key) && key >= backfillFrom && key <= today;
+                        if (!actionable) {
+                          return (
+                            <div
+                              key={key}
+                              title={`${key}: ${count}`}
+                              className={cn('h-3.5 w-3.5 rounded-sm', intensityClass(count))}
+                            />
+                          );
+                        }
+                        const done = count > 0;
                         return (
-                          <div
+                          <button
                             key={key}
+                            type="button"
                             title={`${key}: ${count}`}
-                            className={cn('h-3.5 w-3.5 rounded-sm', intensityClass(count))}
+                            aria-label={`${done ? 'Undo' : 'Complete'} ${key} for ${habit.title || 'habit'}`}
+                            aria-pressed={done}
+                            onClick={() => void toggleHabitOccurrenceOn(habit, key)}
+                            className={cn(
+                              'h-3.5 w-3.5 rounded-sm focus:outline-none focus:ring-1 focus:ring-accent',
+                              intensityClass(count),
+                            )}
                           />
                         );
                       })}

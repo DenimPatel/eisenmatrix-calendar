@@ -21,6 +21,7 @@ import {
   todayOccKey,
   toggleDone,
   toggleHabitOccurrence,
+  toggleHabitOccurrenceOn,
   updateOccurrence,
   updateRecurring,
 } from './itemActions';
@@ -822,6 +823,70 @@ describe('toggleHabitOccurrence', () => {
       expect(after.occurrences['2026-07-20']).toMatchObject({ status: 'done' });
       expect(after.data.streak.current).toBe(1);
       expect(habitStreak(after).current).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('toggleHabitOccurrenceOn (backfill)', () => {
+  it('backfills a missed scheduled day within 7 days, updates streak, re-toggle undoes only that day', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-07-22T12:00:00'));
+      await itemRepo.create({
+        ...habit('bf', '2026-07-20'),
+        occurrences: { '2026-07-20': { status: 'done', completedAt: 1 } },
+      });
+      await toggleHabitOccurrenceOn(await storedHabit('bf'), '2026-07-21');
+      let after = await storedHabit('bf');
+      expect(after.occurrences['2026-07-21']).toMatchObject({ status: 'done' });
+      expect(habitStreak(after).current).toBe(2);
+
+      await toggleHabitOccurrenceOn(after, '2026-07-21');
+      after = await storedHabit('bf');
+      expect(after.occurrences['2026-07-21']?.status).not.toBe('done');
+      expect(after.occurrences['2026-07-20']?.status).toBe('done');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('is inert for future, non-scheduled, and older-than-7-days keys', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-07-21T12:00:00'));
+      const item = habit('inert', '2026-07-13');
+      item.recurrence = { ...item.recurrence!, freq: 'weekly', byWeekday: [1] };
+      await itemRepo.create(item);
+      const before = await storedHabit('inert');
+      for (const key of ['2026-07-27', '2026-07-21', '2026-07-18', '2026-07-13']) {
+        await toggleHabitOccurrenceOn(before, key);
+      }
+      const after = await storedHabit('inert');
+      expect(after.occurrences).toEqual({});
+      expect(useUiStore.getState().undoStack).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('counts a backfilled day toward its own week period (weekly target)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-07-22T12:00:00'));
+      const item = habit('wk', '2026-07-06');
+      item.data.target = { count: 1, per: 'week' };
+      item.occurrences = {
+        '2026-07-06': { status: 'done', completedAt: 1 },
+        '2026-07-20': { status: 'done', completedAt: 1 },
+      };
+      await itemRepo.create(item);
+      // Sun 2026-07-19 fills the Jul 13 week, bridging Jul 6 and Jul 20 weeks.
+      await toggleHabitOccurrenceOn(await storedHabit('wk'), '2026-07-19');
+      const after = await storedHabit('wk');
+      expect(after.occurrences['2026-07-19']).toMatchObject({ status: 'done' });
+      expect(habitStreak(after).current).toBe(3);
     } finally {
       vi.useRealTimers();
     }

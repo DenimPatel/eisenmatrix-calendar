@@ -1,6 +1,12 @@
 import { itemRepo, type ItemPatch } from '@/db/repository';
 import { newId } from '@/lib/id';
-import { formatISODate, parseLocalDate, startOfDay, endOfDay } from '@/lib/date';
+import {
+  calendarDaysBetween,
+  formatISODate,
+  parseLocalDate,
+  startOfDay,
+  endOfDay,
+} from '@/lib/date';
 import { useUiStore } from '@/store/useUiStore';
 import {
   expandOccurrences,
@@ -396,6 +402,24 @@ export async function toggleDone(item: Item, occKey?: string | null): Promise<vo
 export async function toggleHabitOccurrence(habit: Item): Promise<void> {
   const stored = (await itemRepo.get(habit.id)) ?? habit;
   const occ = expandOccurrences(stored, startOfDay(new Date()), endOfDay(new Date()))[0];
+  if (!occ) return;
+  await toggleDone(stored, occ.occKey);
+}
+
+/**
+ * Toggle a habit occurrence on `occKey` for recent backfill only: the key must be a
+ * scheduled occurrence within the last 7 days (today included). Future, non-scheduled
+ * and older keys write nothing, preserving #120. The stored row is authoritative.
+ */
+export async function toggleHabitOccurrenceOn(habit: Item, occKey: string): Promise<void> {
+  const stored = (await itemRepo.get(habit.id)) ?? habit;
+  const day = parseLocalDate(occKey);
+  if (!day) return;
+  const diff = calendarDaysBetween(day, new Date());
+  if (diff < 0 || diff > 7) return;
+  const occ = expandOccurrences(stored, startOfDay(day), endOfDay(day)).find(
+    (o) => o.occKey === occKey,
+  );
   if (!occ) return;
   await toggleDone(stored, occ.occKey);
 }
