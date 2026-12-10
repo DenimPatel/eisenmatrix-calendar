@@ -264,8 +264,15 @@ export async function deleteItems(items: Item[]): Promise<void> {
 }
 
 export async function archiveItem(item: Item): Promise<void> {
-  await patchItem(item.id, { archivedAt: Date.now() }, { silent: true, trackHistory: false });
-  toast('Archived', 'info');
+  await patchItem(
+    item.id,
+    { archivedAt: Date.now() },
+    {
+      silent: true,
+      trackHistory: false,
+      undoToast: `Archived “${item.title || 'Untitled'}”`,
+    },
+  );
 }
 
 export async function restoreItem(item: Item): Promise<void> {

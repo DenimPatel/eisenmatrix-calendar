@@ -1,11 +1,12 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '@/db/schema';
 import { itemRepo, reminderLogRepo, type ItemPatch } from '@/db/repository';
-import { useUiStore } from '@/store/useUiStore';
+import { UNDO_TOAST_DURATION_MS, useUiStore } from '@/store/useUiStore';
 import { createItem, normalizeItem } from './itemFactory';
 import {
   addShoppingItem,
   adjustNumericGoalCurrent,
+  archiveItem,
   archiveItems,
   completeItems,
   createItemsPersisted,
@@ -419,6 +420,27 @@ describe('deleteItems', () => {
 
     expect(useUiStore.getState().undoStack.map((e) => e.label)).toEqual(['Delete 3 items']);
     expect(useUiStore.getState().toasts.map((t) => t.message)).toEqual(['Deleted 3 items']);
+  });
+});
+
+describe('archiveItem (#191)', () => {
+  it('shows a naming Undo toast at the undo-toast duration; Undo restores archivedAt null', async () => {
+    await itemRepo.create(task('a1', 'Archive me'));
+    await archiveItem((await itemRepo.get('a1'))!);
+    expect((await itemRepo.get('a1'))!.archivedAt).not.toBeNull();
+    expect(useUiStore.getState().undoStack).toHaveLength(1);
+    const toast = useUiStore.getState().toasts.at(-1)!;
+    expect([toast.message, toast.actionLabel, toast.duration]).toEqual([
+      'Archived “Archive me”',
+      'Undo',
+      UNDO_TOAST_DURATION_MS,
+    ]);
+
+    // The toast is pinned to its own undo entry, not whatever is newest.
+    useUiStore.getState().pushUndo({ label: 'Later', run: () => {} });
+    await toast.onAction?.();
+    expect((await itemRepo.get('a1'))!.archivedAt).toBeNull();
+    expect(useUiStore.getState().undoStack.map((e) => e.label)).toEqual(['Later']);
   });
 });
 
