@@ -19,6 +19,14 @@ import { createItem } from '@/domain/itemFactory';
 import { setPriority } from '@/domain/itemActions';
 import { cn } from '@/lib/cn';
 import type { QuadrantId } from '@/domain/eisenhower';
+import type { Item } from '@/types';
+import { nextOccurrence } from '@/domain/recurrence';
+import {
+  calendarDaysBetween,
+  formatDisplayDate,
+  parseLocalDate,
+  relativeDayLabel,
+} from '@/lib/date';
 
 const QUADRANT_TEXT: Record<QuadrantId, string> = {
   q1: 'text-q1',
@@ -28,6 +36,31 @@ const QUADRANT_TEXT: Record<QuadrantId, string> = {
 };
 
 const QUADRANT_CARD_LIMIT = 5;
+
+type MatrixSort = 'priority' | 'due' | 'updated';
+
+interface DueInfo {
+  /** Comparable epoch-ms timestamp; null = undated. */
+  time: number | null;
+  /** Calendar-day offset from today; negative = overdue. */
+  days: number | null;
+  label: string | null;
+  overdue: boolean;
+}
+
+function dueInfoFor(item: Item, today: Date): DueInfo {
+  let raw: string | null = item.dueAt ?? item.start;
+  if (item.recurrence) raw = nextOccurrence(item, today)?.start ?? null;
+  const parsed = parseLocalDate(raw);
+  if (!parsed) return { time: null, days: null, label: null, overdue: false };
+  const days = calendarDaysBetween(today, parsed);
+  return {
+    time: parsed.getTime(),
+    days,
+    label: `${formatDisplayDate(parsed, 'MMM d')} · ${relativeDayLabel(parsed, today)}`,
+    overdue: days < 0,
+  };
+}
 
 export function MatrixView() {
   const items = useItems();
@@ -40,15 +73,41 @@ export function MatrixView() {
   const [showAllQuadrants, setShowAllQuadrants] = useState<Partial<Record<QuadrantId, boolean>>>(
     {},
   );
+  const [sort, setSort] = useState<MatrixSort>('priority');
+  const today = useMemo(() => new Date(), []);
 
-  const matrixItems = useMemo(
-    () =>
-      items
-        .filter((i) => ['task', 'event', 'bill'].includes(i.kind))
-        .filter((i) => (hideDone ? i.status !== 'done' && i.status !== 'cancelled' : true))
-        .sort((a, b) => priorityScore(b) - priorityScore(a) || b.updatedAt - a.updatedAt),
-    [items, hideDone],
-  );
+  const dueById = useMemo(() => {
+    const map = new Map<string, DueInfo>();
+    for (const item of items) map.set(item.id, dueInfoFor(item, today));
+    return map;
+  }, [items, today]);
+
+  const matrixItems = useMemo(() => {
+    const filtered = items
+      .filter((i) => ['task', 'event', 'bill'].includes(i.kind))
+      .filter((i) => (hideDone ? i.status !== 'done' && i.status !== 'cancelled' : true));
+    if (sort === 'due') {
+      return filtered.sort((a, b) => {
+        const da = dueById.get(a.id);
+        const db = dueById.get(b.id);
+        if (da?.time == null && db?.time == null)
+          return priorityScore(b) - priorityScore(a) || b.updatedAt - a.updatedAt;
+        if (da?.time == null) return 1;
+        if (db?.time == null) return -1;
+        return (
+          da.time - db.time || priorityScore(b) - priorityScore(a) || b.updatedAt - a.updatedAt
+        );
+      });
+    }
+    if (sort === 'updated') {
+      return filtered.sort(
+        (a, b) => b.updatedAt - a.updatedAt || priorityScore(b) - priorityScore(a),
+      );
+    }
+    return filtered.sort(
+      (a, b) => priorityScore(b) - priorityScore(a) || b.updatedAt - a.updatedAt,
+    );
+  }, [items, hideDone, sort, dueById]);
 
   const addToQuadrant = (quadrant: QuadrantId) => {
     const meta = QUADRANTS[quadrant];
@@ -69,17 +128,32 @@ export function MatrixView() {
             Drag items between quadrants, or use “Move to quadrant” on a card, to reprioritise.
           </p>
         </div>
-        <label className="flex items-center gap-2 text-sm text-muted">
-          <Checkbox
-            checked={hideDone}
-            onChange={(e) => {
-              void settingsRepo
-                .merge<AppSettings>('app', { matrixHideDone: e.target.checked }, DEFAULT_SETTINGS)
-                .catch(() => undefined);
-            }}
-          />
-          Hide completed
-        </label>
+        <div className="flex items-center gap-2">
+          <label className="flex items-center gap-2 text-sm text-muted">
+            Sort by
+            <select
+              aria-label="Sort matrix items"
+              value={sort}
+              onChange={(e) => setSort(e.target.value as MatrixSort)}
+              className="input h-8 w-auto appearance-none rounded-md border-border bg-surface py-0 pl-2 pr-6 text-sm text-fg focus:border-transparent focus:outline-none focus:ring-2 focus:ring-accent"
+            >
+              <option value="priority">Priority</option>
+              <option value="due">Due date</option>
+              <option value="updated">Recently updated</option>
+            </select>
+          </label>
+          <label className="flex items-center gap-2 text-sm text-muted">
+            <Checkbox
+              checked={hideDone}
+              onChange={(e) => {
+                void settingsRepo
+                  .merge<AppSettings>('app', { matrixHideDone: e.target.checked }, DEFAULT_SETTINGS)
+                  .catch(() => undefined);
+              }}
+            />
+            Hide completed
+          </label>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -134,6 +208,8 @@ export function MatrixView() {
                         key={item.id}
                         item={item}
                         status={item.status}
+                        due={dueById.get(item.id)?.label ?? null}
+                        overdue={dueById.get(item.id)?.overdue ?? false}
                         quadrantSelect={{
                           currentQuadrantId: quadrantOf(item),
                           idPrefix: item.id,

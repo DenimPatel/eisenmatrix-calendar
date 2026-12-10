@@ -17,6 +17,9 @@ export interface ItemCardProps {
   /** Resolved occurrence start; overrides `item.start` for the time label. */
   start?: string | null;
   status?: ItemStatus;
+  /** Matrix-only due label (date + relative); other views omit it. */
+  due?: string | null;
+  overdue?: boolean;
   compact?: boolean;
   showKind?: boolean;
   showStatus?: boolean;
@@ -37,6 +40,8 @@ export function ItemCard({
   occurrenceKey = null,
   start,
   status,
+  due,
+  overdue,
   compact,
   showKind = false,
   showStatus = false,
@@ -132,6 +137,16 @@ export function ItemCard({
               {time && (
                 <span className="inline-flex items-center gap-1 text-[0.6875rem] font-medium text-muted">
                   <Clock size={10} /> {time}
+                </span>
+              )}
+              {due && (
+                <span
+                  className={cn(
+                    'inline-flex items-center gap-1 text-[0.6875rem] font-medium',
+                    overdue ? 'text-rose-600 dark:text-rose-400' : 'text-muted',
+                  )}
+                >
+                  {due}
                 </span>
               )}
               {recurrenceLabel && !compact && (
