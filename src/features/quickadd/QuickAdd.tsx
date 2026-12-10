@@ -15,6 +15,7 @@ import { addShoppingItem, createItemPersisted } from '@/domain/itemActions';
 import { listRepo } from '@/db/repository';
 import { useLists } from '@/hooks/useData';
 import { ITEM_KIND_LABELS } from '@/lib/labels';
+import { isQuotaExceeded } from '@/lib/quota';
 import { formatISODate } from '@/lib/date';
 import { newId } from '@/lib/id';
 import type { ItemKind } from '@/types';
@@ -99,10 +100,12 @@ export function QuickAdd() {
         await createItemPersisted(item);
       }
     } catch (error) {
-      pushToast({
-        message: `Couldn’t add “${item.title}”: ${error instanceof Error ? error.message : String(error)}`,
-        tone: 'error',
-      });
+      // A quota failure already raised the storage-full toast in itemActions.
+      if (!isQuotaExceeded(error))
+        pushToast({
+          message: `Couldn’t add “${item.title}”: ${error instanceof Error ? error.message : String(error)}`,
+          tone: 'error',
+        });
       return;
     }
     if (!merged) pushToast({ message: `Added “${item.title}”`, tone: 'success' });

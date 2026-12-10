@@ -9,6 +9,7 @@ import {
   endOfDay,
 } from '@/lib/date';
 import { useUiStore, UNDO_TOAST_DURATION_MS } from '@/store/useUiStore';
+import { notifyQuotaExceeded } from '@/lib/quota';
 import {
   expandOccurrences,
   hasOccurrenceOnOrAfter,
@@ -39,6 +40,21 @@ function toast(message: string, tone: 'info' | 'success' | 'error' = 'info') {
 }
 
 /**
+ * Run a persisted write: a quota failure raises the storage-full toast and
+ * rethrows, so no undo entry or success toast follows a failed write and
+ * callers that catch (QuickAdd, the editor) keep their own failure path.
+ * Non-quota errors rethrow untouched with no toast, as before.
+ */
+async function guardedWrite<T>(write: () => Promise<T>): Promise<T> {
+  try {
+    return await write();
+  } catch (error) {
+    notifyQuotaExceeded(error);
+    throw error;
+  }
+}
+
+/**
  * Show an undoable toast scoped to the entry its own action pushed. `undoId` pins the
  * action to that entry, so an older toast cannot revert a newer unrelated action; if the
  * entry is gone (evicted by the stack cap or already undone) the action is a safe no-op.
@@ -54,6 +70,14 @@ function toastWithUndo(message: string, undoId: string) {
       if (!did) useUiStore.getState().pushToast({ message: 'Undo expired', tone: 'info' });
     },
   });
+}
+
+/** `itemRepo.updateAtomic` under `guardedWrite`, for the patch paths below. */
+function updateAtomicGuarded(
+  id: string,
+  build: (existing: Item) => ItemPatch | null,
+): Promise<{ before: Item; after: Item } | undefined> {
+  return guardedWrite(() => itemRepo.updateAtomic(id, build));
 }
 
 function buildHistory(existing: Item, patch: ItemPatch): HistoryEntry[] {
@@ -86,7 +110,7 @@ function appendHistory(existing: Item, patch: ItemPatch): HistoryEntry[] {
 }
 
 export async function createItemPersisted(item: Item): Promise<Item> {
-  await itemRepo.create(item);
+  await guardedWrite(() => itemRepo.create(item));
   pushUndo(`Create “${item.title}”`, async () => {
     await itemRepo.remove(item.id);
   });
@@ -95,7 +119,7 @@ export async function createItemPersisted(item: Item): Promise<Item> {
 
 export async function createItemsPersisted(items: Item[], label?: string): Promise<void> {
   if (!items.length) return;
-  await itemRepo.createMany(items);
+  await guardedWrite(() => itemRepo.createMany(items));
   pushUndo(label ?? `Create ${items.length} items`, async () => {
     await itemRepo.removeMany(items.map((i) => i.id));
   });
@@ -159,8 +183,8 @@ export async function addShoppingBatch(
       );
     }
   }
-  if (patches.length) await itemRepo.updateMany(patches);
-  if (fresh.length) await itemRepo.createMany(fresh);
+  if (patches.length) await guardedWrite(() => itemRepo.updateMany(patches));
+  if (fresh.length) await guardedWrite(() => itemRepo.createMany(fresh));
   if (patches.length || fresh.length) {
     pushUndo(`Add ${groups.size} shopping items`, async () => {
       if (fresh.length) await itemRepo.removeMany(fresh.map((i) => i.id));
@@ -208,7 +232,7 @@ export async function cloneItem(
     if (copy.parentId && idMap.has(copy.parentId)) copy.parentId = idMap.get(copy.parentId)!;
   }
   const all = [clone, ...copies];
-  await itemRepo.createMany(all);
+  await guardedWrite(() => itemRepo.createMany(all));
   const undoId = pushUndo(`Duplicate “${stored.title}”`, async () => {
     await itemRepo.removeMany(all.map((i) => i.id));
   });
@@ -245,7 +269,7 @@ export async function addShoppingItem(item: Item): Promise<{ item: Item; merged:
   }
   const addQty =
     Number.isFinite(item.data.quantity) && item.data.quantity > 0 ? item.data.quantity : 1;
-  const result = await itemRepo.updateAtomic(match.id, (stored) => {
+  const result = await updateAtomicGuarded(match.id, (stored) => {
     if (stored.kind !== 'shopping' || stored.archivedAt) return null;
     if (
       norm(stored.title) !== key ||
@@ -276,7 +300,7 @@ export async function saveItem(item: Item, options?: { silent?: boolean }): Prom
   if (existing) {
     // The history and the undo snapshot are derived from the row the transaction reads, so a
     // concurrent edit cannot make this save append history or restore a stale snapshot.
-    const result = await itemRepo.updateAtomic(item.id, (stored) => ({
+    const result = await updateAtomicGuarded(item.id, (stored) => ({
       ...patch,
       history: appendHistory(stored, patch),
     }));
@@ -287,11 +311,13 @@ export async function saveItem(item: Item, options?: { silent?: boolean }): Prom
     }
   } else {
     const descendants = await itemRepo.collectDescendants(item.id);
-    await itemRepo.create({
-      ...item,
-      history: Array.isArray(item.history) ? item.history.slice(-MAX_HISTORY) : [],
-      updatedAt: Date.now(),
-    });
+    await guardedWrite(() =>
+      itemRepo.create({
+        ...item,
+        history: Array.isArray(item.history) ? item.history.slice(-MAX_HISTORY) : [],
+        updatedAt: Date.now(),
+      }),
+    );
     pushUndo(`Create “${item.title}”`, async () => {
       await itemRepo.removeMany([item.id, ...descendants.map((child) => child.id)]);
     });
@@ -313,7 +339,7 @@ export async function patchItem(
 ): Promise<Item | undefined> {
   // The read, the history append, the merge and the write run in one transaction, so a concurrent
   // write to the same row cannot be dropped or leave this patch's history based on a stale row.
-  const result = await itemRepo.updateAtomic(id, (existing) => {
+  const result = await updateAtomicGuarded(id, (existing) => {
     const next: ItemPatch = { ...patch };
     if (options?.trackHistory !== false) {
       next.history = appendHistory(existing, patch);
@@ -339,7 +365,7 @@ async function patchItemAtomic(
   build: (existing: Item) => ItemPatch | null,
   options?: { silent?: boolean; undoLabel?: string; undoToast?: string },
 ): Promise<Item | undefined> {
-  const result = await itemRepo.updateAtomic(id, (existing) => {
+  const result = await updateAtomicGuarded(id, (existing) => {
     const patch = build(existing);
     if (!patch) return null;
     return { ...patch, history: patch.history ?? appendHistory(existing, patch) };
@@ -355,7 +381,7 @@ async function patchItemAtomic(
 
 export async function deleteItem(item: Item): Promise<void> {
   const descendants = await itemRepo.collectDescendants(item.id);
-  await itemRepo.removeWithChildren(item.id);
+  await guardedWrite(() => itemRepo.removeWithChildren(item.id));
   const undoId = pushUndo(`Delete “${item.title}”`, async () => {
     await itemRepo.createMany([item, ...descendants]);
   });
@@ -373,7 +399,7 @@ export async function deleteItems(items: Item[]): Promise<void> {
       deleted.push(descendant);
     }
   }
-  await itemRepo.removeMany([...ids]);
+  await guardedWrite(() => itemRepo.removeMany([...ids]));
   // `deleted` is the selection plus every newly-collected descendant, so its length is the
   // honest number of rows removed — not just the top-level selection the caller passed.
   const undoId = pushUndo(`Delete ${deleted.length} items`, async () => {
@@ -467,7 +493,7 @@ async function patchItemsGrouped(
   const unique = [...new Map(items.map((i) => [i.id, i])).values()];
   const befores: Item[] = [];
   for (const item of unique) {
-    const result = await itemRepo.updateAtomic(item.id, (existing) => {
+    const result = await updateAtomicGuarded(item.id, (existing) => {
       const patch = build(existing);
       if (!patch) return null;
       const history =
@@ -1008,7 +1034,7 @@ export async function updateRecurring(
   const tailStart = tailPatched.start ? parseLocalDate(tailPatched.start) : null;
   const tailEnd = tailPatched.end ? parseLocalDate(tailPatched.end) : null;
   if (tailStart && tailEnd && tailEnd.getTime() < tailStart.getTime()) tailPatched.end = null;
-  await itemRepo.createMany([head, tailPatched]);
+  await guardedWrite(() => itemRepo.createMany([head, tailPatched]));
   // One entry: undo restores the pre-split series row and removes the tail it created, in a
   // single transaction so it cannot half-apply.
   pushUndo(`Split “${stored.title}”`, async () => {
@@ -1043,7 +1069,7 @@ export async function pruneItemReminders(
     entries.push({ id: item.id, patch: { reminders } });
   }
   if (entries.length === 0) return 0;
-  await itemRepo.updateMany(entries);
+  await guardedWrite(() => itemRepo.updateMany(entries));
   return entries.length;
 }
 
