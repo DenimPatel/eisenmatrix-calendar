@@ -20,6 +20,7 @@ import { expandOccurrences } from '@/domain/recurrence';
 import type { AppSettings, Item } from '@/types';
 import { DEFAULT_SETTINGS } from '@/types/settings';
 import { useUiStore } from '@/store/useUiStore';
+import { ITEM_KINDS } from '@/types/item';
 
 vi.mock('@/domain/recurrence', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/domain/recurrence')>();
@@ -820,5 +821,111 @@ describe('CalendarView day agenda panel (#154)', () => {
     expect(mounted.host.querySelector('[aria-label^="Agenda for"]')).toBeNull();
     expect(mounted.host.textContent).toContain('Agenda');
     await unmount(mounted);
+  });
+});
+
+describe('CalendarView kind filter + colour (#159)', () => {
+  beforeEach(async () => {
+    await itemRepo.replaceAll([
+      createItem({ kind: 'task', title: 'Alpha task', start: todayKey() }),
+      createItem({ kind: 'event', title: 'Beta event', start: todayKey() }),
+      createItem({ kind: 'task', title: 'Done task', start: todayKey(), status: 'done' }),
+      createItem({
+        kind: 'habit',
+        title: 'Cancelled habit',
+        start: todayKey(),
+        status: 'cancelled',
+      }),
+    ]);
+  });
+  const findBtn = (host: HTMLElement, pred: (el: HTMLButtonElement) => boolean) =>
+    Array.from(host.querySelectorAll('button')).find(pred)!;
+  const kindToggle = (host: HTMLElement, label: string) =>
+    findBtn(host, (el) => (el.getAttribute('aria-label') ?? '').startsWith(`${label} items`));
+  const hideCompletedToggle = (host: HTMLElement) =>
+    findBtn(host, (el) => el.getAttribute('aria-label') === 'Hide completed items');
+  const click = async (el: HTMLElement) => {
+    await act(async () => el.click());
+  };
+  const selectToday = async (host: HTMLElement) =>
+    click(host.querySelector<HTMLElement>(`[aria-label="Select ${todayKey()}"]`)!);
+  const panelText = (host: HTMLElement) =>
+    host.querySelector(`[aria-label="Agenda for ${todayKey()}"]`)?.textContent ?? '';
+  const titlesIn = (scope: HTMLElement) =>
+    ['Alpha task', 'Beta event', 'Done task', 'Cancelled habit'].filter((t) =>
+      scope.textContent?.includes(t),
+    );
+  const LABELS: Record<string, string> = {
+    task: 'Task',
+    event: 'Event',
+    habit: 'Habit',
+    goal: 'Goal',
+    bill: 'Bill',
+    shopping: 'Shopping',
+    note: 'Note',
+  };
+
+  it('legend renders all kinds ON by default with counts + distinct colour dots', async () => {
+    const m = await mountCalendar(1);
+    await selectToday(m.host);
+    await waitUntil(() => panelText(m.host).includes('Done task'), 'day panel');
+    for (const kid of ITEM_KINDS) {
+      expect(kindToggle(m.host, `Hide ${LABELS[kid]}`).getAttribute('aria-pressed')).toBe('true');
+    }
+    expect(kindToggle(m.host, 'Hide Task').textContent).toContain('2');
+    expect(kindToggle(m.host, 'Hide Event').textContent).toContain('1');
+    expect(hideCompletedToggle(m.host).getAttribute('aria-pressed')).toBe('false');
+    const dots = ITEM_KINDS.map((k) =>
+      kindToggle(m.host, `Hide ${LABELS[k]}`)
+        .querySelector('span.rounded-full')
+        ?.className.split(' ')
+        .find((c) => c.startsWith('bg-')),
+    );
+    expect(new Set(dots).size).toBe(ITEM_KINDS.length);
+    await click(moreControl(m.host)!);
+    const cell = dayCell(m.host, todayKey());
+    const chip = (t: string) => findBtn(cell, (el) => el.textContent?.includes(t));
+    expect(chip('Alpha task').className).toContain('border-accent');
+    expect(chip('Beta event').className).toContain('border-q2');
+    await unmount(m);
+  });
+
+  it('toggling a kind off removes it from month cells, dots, day panel, Day and Year; counts update', async () => {
+    const m = await mountCalendar(1);
+    await selectToday(m.host);
+    await waitUntil(() => panelText(m.host).includes('Done task'), 'day panel');
+    await click(kindToggle(m.host, 'Hide Task'));
+    expect(kindToggle(m.host, 'Show Task').getAttribute('aria-pressed')).toBe('false');
+    expect(m.host.textContent).not.toContain('Alpha task');
+    expect(m.host.textContent).not.toContain('Done task');
+    expect(m.host.textContent).toContain('Beta event');
+    expect(kindToggle(m.host, 'Show Task').textContent).toContain('0');
+    const dayDots = m.host.querySelector('[data-testid="day-dots"]');
+    expect(dayDots?.querySelectorAll('span.rounded-full')).toHaveLength(2);
+    expect(dayDots?.querySelectorAll('span.bg-accent')).toHaveLength(0);
+    expect(panelText(m.host)).not.toContain('Alpha task');
+    expect(panelText(m.host)).toContain('Beta event');
+    await switchMode(m.host, 'day');
+    expect(m.host.textContent).toContain('Beta event');
+    expect(m.host.textContent).not.toContain('Alpha task');
+    await switchMode(m.host, 'year');
+    await waitUntil(() => m.host.textContent?.includes('Beta event') ?? false, 'year view');
+    expect(m.host.textContent).not.toContain('Alpha task');
+    await click(kindToggle(m.host, 'Show Task'));
+    expect(kindToggle(m.host, 'Hide Task').getAttribute('aria-pressed')).toBe('true');
+    expect(m.host.textContent).toContain('Alpha task');
+    await unmount(m);
+  });
+
+  it('hide-completed removes done+cancelled from cells and panel', async () => {
+    const m = await mountCalendar(1);
+    await selectToday(m.host);
+    await waitUntil(() => panelText(m.host).includes('Done task'), 'day panel');
+    await click(hideCompletedToggle(m.host));
+    expect(hideCompletedToggle(m.host).getAttribute('aria-pressed')).toBe('true');
+    expect(titlesIn(dayCell(m.host, todayKey()))).toEqual(['Alpha task', 'Beta event']);
+    expect(panelText(m.host)).not.toContain('Done task');
+    expect(panelText(m.host)).not.toContain('Cancelled habit');
+    await unmount(m);
   });
 });

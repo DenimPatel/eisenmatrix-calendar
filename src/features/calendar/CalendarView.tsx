@@ -32,8 +32,8 @@ import { cn } from '@/lib/cn';
 import { weekdayLabels } from '@/lib/labels';
 import { ChevronLeft, ChevronRight, CalendarDays, Plus } from 'lucide-react';
 import { settingsRepo } from '@/db/repository';
-import { DEFAULT_SETTINGS } from '@/types/settings';
-import type { AppSettings, CalendarMode, Occurrence } from '@/types';
+import { DEFAULT_SETTINGS, ITEM_KINDS } from '@/types';
+import type { AppSettings, CalendarMode, ItemKind, Occurrence } from '@/types';
 
 const CALENDAR_MODES: CalendarMode[] = ['day', 'week', 'month', 'year'];
 
@@ -80,6 +80,8 @@ export function CalendarView() {
   const [expandedDay, setExpandedDay] = useState<string | null>(null);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [jumpValue, setJumpValue] = useState(() => formatISODate(new Date()));
+  const [hiddenKinds, setHiddenKinds] = useState<Set<ItemKind>>(() => new Set());
+  const [hideCompleted, setHideCompleted] = useState(false);
 
   useEffect(() => {
     setJumpValue(formatISODate(currentDate));
@@ -109,16 +111,43 @@ export function CalendarView() {
 
   const occurrences = useOccurrences(items, interval.from, interval.to);
 
+  // #159: filter before ALL bucketing (month/week cells, mobile dots, day
+  // panel, Day agenda, Year cards) so hidden occs vanish everywhere incl. counts.
+  const visibleOccurrences = useMemo(
+    () =>
+      occurrences.filter(
+        (occ) =>
+          !hiddenKinds.has(occ.item.kind) &&
+          !(hideCompleted && (occ.status === 'done' || occ.status === 'cancelled')),
+      ),
+    [occurrences, hiddenKinds, hideCompleted],
+  );
+
+  const kindCounts = useMemo(() => {
+    const counts = new Map<ItemKind, number>();
+    for (const occ of visibleOccurrences)
+      counts.set(occ.item.kind, (counts.get(occ.item.kind) ?? 0) + 1);
+    return counts;
+  }, [visibleOccurrences]);
+
+  const toggleKind = (kind: ItemKind) =>
+    setHiddenKinds((prev) => {
+      const next = new Set(prev);
+      if (next.has(kind)) next.delete(kind);
+      else next.add(kind);
+      return next;
+    });
+
   const byDay = useMemo(() => {
     const map = new Map<string, Occurrence[]>();
-    for (const occ of occurrences) {
+    for (const occ of visibleOccurrences) {
       const key = bucketKeyOf(occ);
       const list = map.get(key) ?? [];
       list.push(occ);
       map.set(key, list);
     }
     return map;
-  }, [occurrences]);
+  }, [visibleOccurrences]);
 
   const step = (direction: 1 | -1) => {
     const base = currentDateRef.current;
@@ -235,8 +264,52 @@ export function CalendarView() {
         </div>
       </div>
 
+      <div className="card flex flex-wrap items-center gap-2 p-3" aria-label="Calendar filters">
+        <span className="text-xs font-semibold text-muted">Kinds</span>
+        {ITEM_KINDS.map((kind) => {
+          const meta = KIND_META[kind];
+          const on = !hiddenKinds.has(kind);
+          return (
+            <button
+              key={kind}
+              type="button"
+              aria-pressed={on}
+              aria-label={`${on ? 'Hide' : 'Show'} ${meta.label} items`}
+              onClick={() => toggleKind(kind)}
+              className={cn(
+                'inline-flex min-h-6 items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium',
+                on
+                  ? meta.chipClass
+                  : 'border-border bg-elevated text-muted opacity-60 hover:opacity-100',
+              )}
+            >
+              <span
+                aria-hidden="true"
+                className={cn('h-2 w-2 shrink-0 rounded-full', meta.dotClass, !on && 'bg-muted')}
+              />
+              {meta.label}
+              <span>{kindCounts.get(kind) ?? 0}</span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          aria-pressed={hideCompleted}
+          aria-label="Hide completed items"
+          onClick={() => setHideCompleted((v) => !v)}
+          className={cn(
+            'inline-flex min-h-6 items-center rounded-full border px-2 py-0.5 text-xs font-medium',
+            hideCompleted
+              ? 'border-accent bg-accent-soft text-fg'
+              : 'border-border text-muted hover:text-fg',
+          )}
+        >
+          Hide completed
+        </button>
+      </div>
+
       {mode === 'year' ? (
-        <YearView currentDate={currentDate} occurrences={occurrences} onOpen={openEditor} />
+        <YearView currentDate={currentDate} occurrences={visibleOccurrences} onOpen={openEditor} />
       ) : mode === 'day' ? (
         <div className="card p-4">
           <div className="mb-3 flex items-center justify-between">
@@ -327,6 +400,8 @@ export function CalendarView() {
                           className={cn(
                             'h-2 w-2 shrink-0 rounded-full',
                             KIND_META[occ.item.kind].dotClass,
+                            occ.status === 'done' && 'opacity-50',
+                            occ.status === 'cancelled' && 'opacity-40 ring-1 ring-muted',
                           )}
                         />
                       ))}
@@ -338,25 +413,34 @@ export function CalendarView() {
                     </div>
                   )}
                   <div className="hidden space-y-1 sm:block">
-                    {shown.map((occ) => (
-                      <button
-                        key={`${occ.item.id}-${occ.occKey}`}
-                        type="button"
-                        onClick={() => openEditor(occ.item, occ.occKey)}
-                        title={occ.title}
-                        className={cn(
-                          'block w-full truncate rounded px-1.5 py-1 text-left text-[11px] leading-4',
-                          occ.status === 'done'
-                            ? 'bg-elevated text-muted line-through'
-                            : 'bg-accent-soft text-accent hover:opacity-80',
-                        )}
-                      >
-                        {formatTime(occ.start) && (
-                          <span className="mr-1 font-medium">{formatTime(occ.start)}</span>
-                        )}
-                        {occ.title}
-                      </button>
-                    ))}
+                    {shown.map((occ) => {
+                      const meta = KIND_META[occ.item.kind];
+                      return (
+                        <button
+                          key={`${occ.item.id}-${occ.occKey}`}
+                          type="button"
+                          onClick={() => openEditor(occ.item, occ.occKey)}
+                          title={occ.title}
+                          className={cn(
+                            'block w-full truncate rounded border px-1.5 py-1 text-left text-[11px] leading-4',
+                            meta.chipClass,
+                            occ.status === 'done' && 'opacity-70 line-through',
+                            occ.status === 'cancelled' && 'opacity-50 line-through',
+                          )}
+                        >
+                          <span className="mr-1 inline-flex align-middle">
+                            <span
+                              aria-hidden="true"
+                              className={cn('h-2 w-2 rounded-full', meta.dotClass)}
+                            />
+                          </span>
+                          {formatTime(occ.start) && (
+                            <span className="mr-1 font-medium">{formatTime(occ.start)}</span>
+                          )}
+                          {occ.title}
+                        </button>
+                      );
+                    })}
                     {dayOccurrences.length > MONTH_CELL_LIMIT && (
                       <button
                         type="button"
