@@ -34,18 +34,37 @@ function dateTimesInOrder(dates: Date[]): Date[] {
   return dates.filter((d) => !Number.isNaN(d.getTime())).sort((a, b) => a.getTime() - b.getTime());
 }
 
+function intervalOf(rule: RecurrenceRule): number {
+  return Math.max(1, Math.floor(rule.interval || 1));
+}
+
+/**
+ * Interval steps from `base` to the first daily candidate at/after `target` (0 when
+ * `target` is not after `base`). This is both that candidate's index in the walked
+ * series and the tally of candidates strictly before `target`, so a caller can jump
+ * the cursor while keeping `count` exact: skipped candidates still consume their
+ * slots, exceptions included, exactly as the walk tallied them.
+ */
+function dailyStepsTo(base: Date, interval: number, target: Date): number {
+  const days = differenceInCalendarDays(target, base);
+  return days <= 0 ? 0 : Math.ceil(days / interval);
+}
+
 /**
  * Lazily yield the canonical (unfiltered) occurrence dates for a rule.
  * Consumers break as soon as they pass their window, so the guard is only a
- * safety net against malformed rules.
+ * safety net against malformed rules. A daily rule with `fromDay` jumps
+ * straight to the first candidate at/after it (same interval phase) instead
+ * of iterating there from the series start.
  */
-function* candidateDates(rule: RecurrenceRule, seriesStart: Date): Generator<Date> {
-  const interval = Math.max(1, Math.floor(rule.interval || 1));
+function* candidateDates(rule: RecurrenceRule, seriesStart: Date, fromDay?: Date): Generator<Date> {
+  const interval = intervalOf(rule);
   const base = startOfDay(seriesStart);
   let guard = 0;
 
   if (rule.freq === 'daily') {
-    let cursor = base;
+    const steps = fromDay ? dailyStepsTo(base, interval, startOfDay(fromDay)) : 0;
+    let cursor = addDays(base, steps * interval);
     while (guard++ < MAX_ITERATIONS) {
       yield cursor;
       cursor = addDays(cursor, interval);
@@ -291,6 +310,9 @@ export function expandOccurrences(item: Item, from: Date, to: Date): Occurrence[
   // still land inside the window when moved earlier. Scan reaches the latest such
   // candidate; past it candidate days only grow and none can re-enter the window.
   let scanBound = toDay;
+  // A pre-window candidate moved into the window must still be visited, so the daily
+  // jump starts no later than the earliest such candidate.
+  let jumpFromDay = fromDay;
   for (const [key, override] of Object.entries(rule.overrides ?? {})) {
     if (!override?.start) continue;
     const effKey = dateKeyOf(override.start);
@@ -301,9 +323,18 @@ export function expandOccurrences(item: Item, from: Date, to: Date): Occurrence[
     if (effDay < fromDay || effDay > toDay) continue;
     const candDay = startOfDay(cand);
     if (candDay > scanBound) scanBound = candDay;
+    if (candDay < jumpFromDay) jumpFromDay = candDay;
   }
 
-  for (const candidate of candidateDates(rule, seriesStart)) {
+  // Daily jump: skipped candidates still consume `count`, tallied arithmetically.
+  const base = startOfDay(seriesStart);
+  if (rule.freq === 'daily') {
+    generated = dailyStepsTo(base, intervalOf(rule), jumpFromDay);
+    if (untilDay && addDays(base, generated * intervalOf(rule)) > untilDay) return [];
+    if (rule.count !== undefined && generated >= rule.count) return [];
+  }
+
+  for (const candidate of candidateDates(rule, seriesStart, jumpFromDay)) {
     const day = startOfDay(candidate);
     if (untilDay && day > untilDay) break;
     // `!== undefined`, not truthy: `count: 0` means "no occurrences", and a truthy test
@@ -382,6 +413,20 @@ function occurrencesBeforeKey(item: Item, rule: RecurrenceRule, fromKey: string)
   const untilBound = rule.until ? parseLocalDate(rule.until) : null;
   const untilDay = untilBound ? endOfDay(untilBound) : null;
   let generated = 0;
+
+  // Daily: candidates before `fromKey` are tallied arithmetically (until/count still cap),
+  // then the cursor jumps to the first candidate at/after `fromKey`, which ends the count.
+  if (rule.freq === 'daily') {
+    const base = startOfDay(seriesStart);
+    generated = Math.min(
+      dailyStepsTo(base, intervalOf(rule), boundaryDay),
+      rule.count ?? Number.POSITIVE_INFINITY,
+    );
+    if (untilDay && generated > 0)
+      generated = Math.min(generated, stepsOnOrBefore(base, intervalOf(rule), untilDay) + 1);
+    return generated;
+  }
+
   for (const candidate of candidateDates(rule, seriesStart)) {
     const day = startOfDay(candidate);
     if (untilDay && day > untilDay) break;
@@ -390,6 +435,12 @@ function occurrencesBeforeKey(item: Item, rule: RecurrenceRule, fromKey: string)
     generated++;
   }
   return generated;
+}
+
+/** Interval steps from `base` to the last candidate at/before `target` (negative when none). */
+function stepsOnOrBefore(base: Date, interval: number, target: Date): number {
+  const days = differenceInCalendarDays(startOfDay(target), base);
+  return days < 0 ? -1 : Math.floor(days / interval);
 }
 
 /**
@@ -407,6 +458,17 @@ export function hasOccurrenceOnOrAfter(item: Item, fromKey: string): boolean {
   const untilBound = rule.until ? parseLocalDate(rule.until) : null;
   const untilDay = untilBound ? endOfDay(untilBound) : null;
   let generated = 0;
+
+  // Daily: `count`/`until` cap the tally arithmetically; a candidate exists on/after
+  // `fromKey` exactly when the first at/after it is within both bounds.
+  if (rule.freq === 'daily') {
+    const base = startOfDay(seriesStart);
+    generated = dailyStepsTo(base, intervalOf(rule), boundaryDay);
+    if (rule.count !== undefined && generated >= rule.count) return false;
+    if (untilDay) return addDays(base, generated * intervalOf(rule)) <= untilDay;
+    return true;
+  }
+
   for (const candidate of candidateDates(rule, seriesStart)) {
     const day = startOfDay(candidate);
     if (untilDay && day > untilDay) break;
