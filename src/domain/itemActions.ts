@@ -13,6 +13,7 @@ import { notifyQuotaExceeded } from '@/lib/quota';
 import {
   expandOccurrences,
   hasOccurrenceOnOrAfter,
+  occurrenceCount,
   resolveOccurrenceStatus,
   splitSeries,
 } from './recurrence';
@@ -768,13 +769,62 @@ export async function toggleHabitOccurrence(habit: Item): Promise<void> {
   const stored = (await itemRepo.get(habit.id)) ?? habit;
   const occ = expandOccurrences(stored, startOfDay(new Date()), endOfDay(new Date()))[0];
   if (!occ) return;
-  await toggleDone(stored, occ.occKey);
+  await toggleHabitCount(stored, occ.occKey);
+}
+
+/**
+ * Count-habit tap (#70 Option A): +1 up to target, tap at target resets to 0.
+ * 1x habits toggle as before. One atomic write = one undo entry per tap.
+ */
+async function toggleHabitCount(stored: Item, occKey: string): Promise<void> {
+  const target = stored.kind === 'habit' ? Math.max(1, Number(stored.data?.target?.count) || 1) : 0;
+  if (target <= 1 || stored.kind !== 'habit') {
+    await toggleDone(stored, occKey);
+    return;
+  }
+  if (stored.occurrences[occKey]?.status === 'cancelled') return;
+  const hint = occurrenceCount(stored, occKey);
+  const timestamp = Date.now();
+  const title = stored.title || 'Untitled habit';
+  await patchItemAtomic(
+    stored.id,
+    (fresh) => {
+      if (fresh.kind !== 'habit') return null;
+      const cur = occurrenceCount(fresh, occKey);
+      const value = cur >= target ? 0 : Math.min(target, cur + 1);
+      const prev = fresh.occurrences[occKey];
+      const done = value >= target;
+      const state: OccurrenceState = {
+        ...prev,
+        status: done ? 'done' : value > 0 ? 'doing' : 'todo',
+        completedAt: done ? (prev?.completedAt ?? timestamp) : null,
+        count: value,
+      };
+      const occurrences = { ...fresh.occurrences, [occKey]: state };
+      const rule = withoutOverrideStatus(fresh, occKey);
+      const patch: ItemPatch = { occurrences };
+      if (rule !== fresh.recurrence) patch.recurrence = rule;
+      const derived = streakPatch({ ...fresh, occurrences });
+      if (derived) Object.assign(patch, derived);
+      return patch;
+    },
+    {
+      silent: true,
+      undoToast:
+        hint >= target
+          ? `Completed “${title}”`
+          : hint === 0 && stored.occurrences[occKey]
+            ? `Reset “${title}”`
+            : `Logged ${hint + 1}/${target} “${title}”`,
+    },
+  );
 }
 
 /**
  * Toggle a habit occurrence on `occKey` for recent backfill only: the key must be a
  * scheduled occurrence within the last 7 days (today included). Future, non-scheduled
  * and older keys write nothing, preserving #120. The stored row is authoritative.
+ * Count habits increment that day exactly like today's tap (same guards).
  */
 export async function toggleHabitOccurrenceOn(habit: Item, occKey: string): Promise<void> {
   const stored = (await itemRepo.get(habit.id)) ?? habit;
@@ -786,7 +836,7 @@ export async function toggleHabitOccurrenceOn(habit: Item, occKey: string): Prom
     (o) => o.occKey === occKey,
   );
   if (!occ) return;
-  await toggleDone(stored, occ.occKey);
+  await toggleHabitCount(stored, occ.occKey);
 }
 
 export async function setPriority(

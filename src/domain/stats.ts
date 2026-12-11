@@ -31,7 +31,16 @@ export function completionStats(occurrences: Occurrence[]): CompletionStats {
 export function itemCompletionStats(item: Item, from: Date, to: Date): CompletionStats {
   // Rested days are recurrence exceptions, which expansion drops, so they never
   // enter the denominator (rest == editor skip here; see habitStreak).
-  return completionStats(expandOccurrences(item, from, to));
+  const occurrences = expandOccurrences(item, from, to);
+  // Count habits (#70): done when count >= target; partial = count/target credit.
+  const target = item.kind === 'habit' ? Math.max(1, Number(item.data?.target?.count) || 1) : 1;
+  if (target > 1) {
+    const total = occurrences.length;
+    const done = occurrences.filter((o) => (o.count ?? 0) >= target).length;
+    const credit = occurrences.reduce((sum, o) => sum + Math.min(1, (o.count ?? 0) / target), 0);
+    return { total, done, rate: total === 0 ? 0 : Math.round((credit / total) * 100) };
+  }
+  return completionStats(occurrences);
 }
 
 function periodStart(date: Date, per: 'day' | 'week' | 'month', weekStartsOn: 0 | 1): Date {
@@ -66,10 +75,16 @@ export function habitStreak(item: Item, today = new Date()): StreakResult {
   let lastAt: string | null = null;
 
   for (const occ of occurrences) {
-    if (occ.status !== 'done') continue;
+    const delta = Math.max(0, Math.floor(occ.count ?? (occ.status === 'done' ? 1 : 0)));
+    if (delta <= 0) continue;
     const key = formatISODate(periodStart(occ.date, per, weekStartsOn));
-    doneByPeriod.set(key, (doneByPeriod.get(key) ?? 0) + 1);
-    if (!lastAt || occ.occKey > lastAt) lastAt = occ.occKey;
+    doneByPeriod.set(key, (doneByPeriod.get(key) ?? 0) + delta);
+  }
+  for (const occ of occurrences) {
+    if ((occ.count ?? 0) <= 0) continue;
+    const key = formatISODate(periodStart(occ.date, per, weekStartsOn));
+    if ((doneByPeriod.get(key) ?? 0) >= targetCount && (!lastAt || occ.occKey > lastAt))
+      lastAt = occ.occKey;
   }
 
   // Rest and editor skip share storage: occKeys in `recurrence.exceptions`

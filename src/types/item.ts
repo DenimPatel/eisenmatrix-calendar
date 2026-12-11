@@ -150,6 +150,8 @@ export interface Occurrence {
   allDay: boolean;
   status: OccurrenceStatus;
   completedAt: number | null;
+  /** Completion count (#70 Option A); `buildOccurrence` always sets it. */
+  count?: number;
   isOverride: boolean;
 }
 

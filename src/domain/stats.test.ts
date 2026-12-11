@@ -53,6 +53,11 @@ function markDone(item: Item, keys: string[]): Item {
   return item;
 }
 
+function markCount(item: Item, key: string, count: number): Item {
+  item.occurrences[key] = { status: count > 0 ? 'doing' : 'todo', completedAt: null, count };
+  return item;
+}
+
 describe('habitStreak', () => {
   it('does not throw when the habit start is malformed', () => {
     const item = makeHabit('not-a-date');
@@ -88,6 +93,28 @@ describe('habitStreak', () => {
     const item = markDone(makeHabit('2024-01-01', 'month', 2), ['2024-01-05']);
     const result = habitStreak(item, new Date(2024, 0, 31));
     expect(result.best).toBe(0);
+  });
+
+  it.each([
+    [2, { current: 0, best: 0, lastAt: null }],
+    [3, { current: 1, best: 1, lastAt: '2024-01-10' }],
+  ])('#70: 3x/day count %i completes only at target', (count, expected) => {
+    const item = markCount(makeHabit('2024-01-01', 'day', 3), '2024-01-10', count);
+    expect(habitStreak(item, new Date(2024, 0, 10))).toEqual(expected);
+  });
+
+  it('#70: legacy done row counts 1 for a 3x/day habit', () => {
+    const item = markDone(makeHabit('2024-01-01', 'day', 3), ['2024-01-10']);
+    expect(habitStreak(item, new Date(2024, 0, 10)).current).toBe(0);
+  });
+
+  it('#70: 5x/week habit needs 5 increments summed across the week bucket', () => {
+    const item = makeHabit('2024-01-01', 'week', 5);
+    markCount(item, '2024-01-01', 2);
+    markCount(item, '2024-01-02', 2);
+    expect(habitStreak(item, new Date(2024, 0, 3)).current).toBe(0);
+    markCount(item, '2024-01-03', 1);
+    expect(habitStreak(item, new Date(2024, 0, 3))).toMatchObject({ current: 1, best: 1 });
   });
 
   it('does not break the current streak on an in-progress period', () => {
@@ -154,6 +181,7 @@ function occurrence(item: Item, key: string, status: OccurrenceStatus): Occurren
     allDay: true,
     status,
     completedAt: status === 'done' ? Date.UTC(2024, 0, 1) : null,
+    count: status === 'done' ? 1 : 0,
     isOverride: false,
   };
 }
@@ -397,6 +425,14 @@ describe('itemCompletionStats', () => {
       done: 2,
       rate: 100,
     });
+  });
+
+  it.each([
+    [2, { total: 1, done: 0, rate: 67 }],
+    [3, { total: 1, done: 1, rate: 100 }],
+  ])('#70: count habit count %i → fractional credit', (count, expected) => {
+    const item = markCount(makeHabit('2024-03-01', 'day', 3), '2024-03-01', count);
+    expect(itemCompletionStats(item, new Date(2024, 2, 1), new Date(2024, 2, 1))).toEqual(expected);
   });
 
   it('stops at the recurrence until bound', () => {

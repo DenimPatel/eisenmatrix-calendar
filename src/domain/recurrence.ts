@@ -3,6 +3,7 @@ import type {
   Item,
   Occurrence,
   OccurrenceOverride,
+  OccurrenceState,
   OccurrenceStatus,
   RecurrenceRule,
 } from '@/types';
@@ -352,6 +353,24 @@ export interface ResolvedOccurrenceStatus {
   status: OccurrenceStatus;
   completedAt: number | null;
   isOverride: boolean;
+  count: number;
+}
+
+function habitTargetCount(item: Item): number {
+  if (item.kind !== 'habit') return 1;
+  const raw = Number(item.data?.target?.count);
+  return Number.isFinite(raw) && raw > 0 ? Math.max(1, Math.floor(raw)) : 1;
+}
+
+const finiteCount = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : undefined;
+
+/** Stored count, else 1/0 from binary done (legacy rows). */
+export function occurrenceCount(item: Item, occKey: string): number {
+  const state = item.occurrences[occKey];
+  const stored = finiteCount(state?.count);
+  if (stored !== undefined || state) return stored ?? (state.status === 'done' ? 1 : 0);
+  return resolveOccurrenceStatus(item, occKey).status === 'done' ? 1 : 0;
 }
 
 /**
@@ -364,6 +383,20 @@ export function resolveOccurrenceStatus(item: Item, occKey: string): ResolvedOcc
   const override = item.recurrence?.overrides?.[occKey];
   const isOverride = override !== undefined;
   const state = item.occurrences[occKey];
+  // Count habits (#70/bills precedent): done exactly when count >= target.
+  const habitCount = item.kind === 'habit' ? finiteCount(state?.count) : undefined;
+  if (habitCount !== undefined) {
+    const count = habitCount;
+    if (state?.status === 'cancelled')
+      return { status: 'cancelled', completedAt: state.completedAt, isOverride, count };
+    const done = count >= habitTargetCount(item);
+    return {
+      status: done ? 'done' : 'todo',
+      completedAt: done ? (state?.completedAt ?? null) : null,
+      isOverride,
+      count,
+    };
+  }
   // A recorded bill payment is the paid state BillsView shows; read it as done on every
   // card even for rows paid before payments and occurrence state were kept in sync.
   const payment = item.kind === 'bill' ? item.data?.payments?.[occKey] : undefined;
@@ -372,13 +405,30 @@ export function resolveOccurrenceStatus(item: Item, occKey: string): ResolvedOcc
       status: 'done',
       completedAt: state?.completedAt ?? payment.paidAt ?? null,
       isOverride,
+      count: 1,
     };
   }
-  if (state) return { status: state.status, completedAt: state.completedAt, isOverride };
-  if (!item.recurrence) return { status: item.status, completedAt: item.completedAt, isOverride };
-  if (override?.status) return { status: override.status, completedAt: null, isOverride };
-  if (item.status === 'cancelled') return { status: 'cancelled', completedAt: null, isOverride };
-  return { status: 'todo', completedAt: null, isOverride };
+  if (state)
+    return {
+      status: state.status,
+      completedAt: state.completedAt,
+      isOverride,
+      count: state.status === 'done' ? 1 : 0,
+    };
+  if (!item.recurrence) {
+    const count = item.status === 'done' ? 1 : 0;
+    return { status: item.status, completedAt: item.completedAt, isOverride, count };
+  }
+  if (override?.status)
+    return {
+      status: override.status,
+      completedAt: null,
+      isOverride,
+      count: override.status === 'done' ? 1 : 0,
+    };
+  if (item.status === 'cancelled')
+    return { status: 'cancelled', completedAt: null, isOverride, count: 0 };
+  return { status: 'todo', completedAt: null, isOverride, count: 0 };
 }
 
 /** Effective title of one occurrence: its retitle override when present, else the series title. */
@@ -393,7 +443,7 @@ export function buildOccurrence(item: Item, date: Date): Occurrence {
   const start = occurrenceStart(item, date, override?.start);
   const allDay = override?.allDay ?? (item.allDay || !hasTimeComponent(start));
   const end = occurrenceEnd(item, start, allDay, override?.end);
-  const { status, completedAt, isOverride } = resolveOccurrenceStatus(item, occKey);
+  const { status, completedAt, isOverride, count } = resolveOccurrenceStatus(item, occKey);
   return {
     item,
     occKey,
@@ -404,6 +454,7 @@ export function buildOccurrence(item: Item, date: Date): Occurrence {
     allDay,
     status,
     completedAt,
+    count,
     isOverride,
   };
 }
@@ -531,7 +582,7 @@ export function occurrenceKeyForDate(date: Date): string {
 export function withOccurrenceState(
   item: Item,
   occKey: string,
-  patch: Partial<{ status: OccurrenceStatus; completedAt: number | null; notes: string }>,
+  patch: Partial<OccurrenceState>,
 ): Item {
   const existing = item.occurrences[occKey] ?? {
     status: 'todo' as OccurrenceStatus,

@@ -150,6 +150,10 @@ function asOccurrenceState(value: unknown): OccurrenceState | null {
     if (typeof value.notes !== 'string') return null;
     out.notes = value.notes;
   }
+  // #70 count habits: a finite non-negative count survives; anything else is
+  // ignored (legacy binary behaviour) rather than dropping the whole entry.
+  if ('count' in value && isFiniteNumber(value.count) && value.count >= 0)
+    out.count = Math.floor(value.count);
   return out;
 }
 

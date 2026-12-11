@@ -1050,6 +1050,88 @@ describe('toggleHabitOccurrenceOn (backfill)', () => {
   });
 });
 
+describe('#70 count habit today tap (Option A)', () => {
+  const setup = async (id: string, target?: { count: number; per: 'day' | 'week' }) => {
+    const item = habit(id, '2026-07-20');
+    if (target) item.data.target = target;
+    await itemRepo.create(item);
+    return storedHabit(id);
+  };
+  const tap = async (id: string, key?: string, times = 1) => {
+    for (let i = 0; i < times; i++)
+      await (key
+        ? toggleHabitOccurrenceOn(await storedHabit(id), key)
+        : toggleHabitOccurrence(await storedHabit(id)));
+    return storedHabit(id);
+  };
+  const at = (now: string) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(now));
+  };
+
+  it('tap×2 of 3 → not done + fractional rate; 3rd → done+streak; tap when met resets; undo per tap', async () => {
+    try {
+      at('2026-07-22T12:00:00');
+      await setup('cnt', { count: 3, per: 'day' });
+      let after = await tap('cnt', undefined, 2);
+      expect(after.occurrences['2026-07-22']).toMatchObject({ count: 2 });
+      expect(resolveOccurrenceStatus(after, '2026-07-22').status).not.toBe('done');
+      const { itemCompletionStats } = await import('./stats');
+      expect(itemCompletionStats(after, new Date(2026, 6, 22), new Date(2026, 6, 22)).rate).toBe(
+        67,
+      );
+      expect(useUiStore.getState().undoStack).toHaveLength(2);
+      after = await tap('cnt');
+      expect(after.occurrences['2026-07-22']).toMatchObject({ count: 3, status: 'done' });
+      expect(habitStreak(after).current).toBe(1);
+      after = await tap('cnt');
+      expect(after.occurrences['2026-07-22']).toMatchObject({ count: 0 });
+      expect(resolveOccurrenceStatus(after, '2026-07-22').status).not.toBe('done');
+      expect(habitStreak(after).current).toBe(0);
+      await useUiStore.getState().undo();
+      expect((await storedHabit('cnt')).occurrences['2026-07-22']).toMatchObject({
+        count: 3,
+        status: 'done',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('boolean 1x habit regression: toggles done/todo with no count field', async () => {
+    try {
+      at('2026-07-22T12:00:00');
+      await setup('bool1');
+      let after = await tap('bool1');
+      expect(after.occurrences['2026-07-22']?.status).toBe('done');
+      expect(after.occurrences['2026-07-22']?.count).toBeUndefined();
+      after = await tap('bool1');
+      expect(after.occurrences['2026-07-22']?.status).not.toBe('done');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('backfill increments: 2/3 not done, 3rd done; weekly 5 needs 5', async () => {
+    try {
+      at('2026-07-22T12:00:00');
+      await setup('bf3', { count: 3, per: 'day' });
+      let after = await tap('bf3', '2026-07-21', 2);
+      expect(after.occurrences['2026-07-21']).toMatchObject({ count: 2 });
+      expect(resolveOccurrenceStatus(after, '2026-07-21').status).not.toBe('done');
+      expect(habitStreak(after).current).toBe(0);
+      after = await tap('bf3', '2026-07-21');
+      expect(after.occurrences['2026-07-21']).toMatchObject({ count: 3, status: 'done' });
+      expect(habitStreak(after).current).toBe(1);
+      await setup('bf5', { count: 5, per: 'week' });
+      expect(habitStreak(await tap('bf5', '2026-07-21', 4)).current).toBe(0);
+      expect(habitStreak(await tap('bf5', '2026-07-21')).current).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('restHabitOccurrences (#165)', () => {
   it('rests a range atomically, freezes the streak, undo restores the break', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });

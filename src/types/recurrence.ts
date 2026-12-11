@@ -41,4 +41,9 @@ export interface OccurrenceState {
   status: OccurrenceStatus;
   completedAt: number | null;
   notes?: string;
+  /**
+   * Completion count toward a habit target (#70 Option A): one occurrence per
+   * period counts up, done when count >= target. Legacy rows lack it (done=1).
+   */
+  count?: number;
 }
