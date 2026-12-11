@@ -196,11 +196,11 @@ export function BillsView() {
         </div>
         <div className="card p-4">
           <div className="text-xs text-muted">Paid</div>
-          <CurrencyTotals totals={monthlyPaidByCurrency} className="text-emerald-500" />
+          <CurrencyTotals totals={monthlyPaidByCurrency} className="text-success" />
         </div>
         <div className="card p-4">
           <div className="text-xs text-muted">Remaining</div>
-          <CurrencyTotals totals={monthlyRemainingByCurrency} className="text-rose-500" />
+          <CurrencyTotals totals={monthlyRemainingByCurrency} className="text-danger" />
         </div>
       </div>
 
@@ -226,7 +226,7 @@ export function BillsView() {
               [
                 ['Next 30 days', forecast.next30, 'text-fg'],
                 ['Next month', forecast.nextMonth, 'text-fg'],
-                ['Overdue total', forecast.overdue, 'text-rose-500'],
+                ['Overdue total', forecast.overdue, 'text-danger'],
               ] as const
             ).map(([label, totals, className]) => (
               <div key={label} className="card p-4">
@@ -312,7 +312,7 @@ export function BillsView() {
                           className={cn(
                             'flex h-7 w-7 items-center justify-center rounded-full border transition-colors',
                             paid
-                              ? 'border-emerald-500 bg-emerald-500 text-white'
+                              ? 'border-success bg-success text-accent-fg'
                               : 'border-border text-muted hover:border-accent',
                           )}
                         >

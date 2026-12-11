@@ -14,10 +14,12 @@ import {
   createItemsPersisted,
   deleteItem,
   deleteItems,
+  moveItemToList,
   moveItems,
   patchItem,
   pruneItemReminders,
   recordBillPayment,
+  rescheduleToDay,
   restoreItems,
   restHabitOccurrences,
   saveItem,
@@ -1044,6 +1046,88 @@ describe('toggleHabitOccurrenceOn (backfill)', () => {
       const after = await storedHabit('wk');
       expect(after.occurrences['2026-07-19']).toMatchObject({ status: 'done' });
       expect(habitStreak(after).current).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('#70 count habit today tap (Option A)', () => {
+  const setup = async (id: string, target?: { count: number; per: 'day' | 'week' }) => {
+    const item = habit(id, '2026-07-20');
+    if (target) item.data.target = target;
+    await itemRepo.create(item);
+    return storedHabit(id);
+  };
+  const tap = async (id: string, key?: string, times = 1) => {
+    for (let i = 0; i < times; i++)
+      await (key
+        ? toggleHabitOccurrenceOn(await storedHabit(id), key)
+        : toggleHabitOccurrence(await storedHabit(id)));
+    return storedHabit(id);
+  };
+  const at = (now: string) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(now));
+  };
+
+  it('tap×2 of 3 → not done + fractional rate; 3rd → done+streak; tap when met resets; undo per tap', async () => {
+    try {
+      at('2026-07-22T12:00:00');
+      await setup('cnt', { count: 3, per: 'day' });
+      let after = await tap('cnt', undefined, 2);
+      expect(after.occurrences['2026-07-22']).toMatchObject({ count: 2 });
+      expect(resolveOccurrenceStatus(after, '2026-07-22').status).not.toBe('done');
+      const { itemCompletionStats } = await import('./stats');
+      expect(itemCompletionStats(after, new Date(2026, 6, 22), new Date(2026, 6, 22)).rate).toBe(
+        67,
+      );
+      expect(useUiStore.getState().undoStack).toHaveLength(2);
+      after = await tap('cnt');
+      expect(after.occurrences['2026-07-22']).toMatchObject({ count: 3, status: 'done' });
+      expect(habitStreak(after).current).toBe(1);
+      after = await tap('cnt');
+      expect(after.occurrences['2026-07-22']).toMatchObject({ count: 0 });
+      expect(resolveOccurrenceStatus(after, '2026-07-22').status).not.toBe('done');
+      expect(habitStreak(after).current).toBe(0);
+      await useUiStore.getState().undo();
+      expect((await storedHabit('cnt')).occurrences['2026-07-22']).toMatchObject({
+        count: 3,
+        status: 'done',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('boolean 1x habit regression: toggles done/todo with no count field', async () => {
+    try {
+      at('2026-07-22T12:00:00');
+      await setup('bool1');
+      let after = await tap('bool1');
+      expect(after.occurrences['2026-07-22']?.status).toBe('done');
+      expect(after.occurrences['2026-07-22']?.count).toBeUndefined();
+      after = await tap('bool1');
+      expect(after.occurrences['2026-07-22']?.status).not.toBe('done');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('backfill increments: 2/3 not done, 3rd done; weekly 5 needs 5', async () => {
+    try {
+      at('2026-07-22T12:00:00');
+      await setup('bf3', { count: 3, per: 'day' });
+      let after = await tap('bf3', '2026-07-21', 2);
+      expect(after.occurrences['2026-07-21']).toMatchObject({ count: 2 });
+      expect(resolveOccurrenceStatus(after, '2026-07-21').status).not.toBe('done');
+      expect(habitStreak(after).current).toBe(0);
+      after = await tap('bf3', '2026-07-21');
+      expect(after.occurrences['2026-07-21']).toMatchObject({ count: 3, status: 'done' });
+      expect(habitStreak(after).current).toBe(1);
+      await setup('bf5', { count: 5, per: 'week' });
+      expect(habitStreak(await tap('bf5', '2026-07-21', 4)).current).toBe(0);
+      expect(habitStreak(await tap('bf5', '2026-07-21')).current).toBe(1);
     } finally {
       vi.useRealTimers();
     }
@@ -2086,5 +2170,139 @@ describe('quota failures (#49)', () => {
     expect(useUiStore.getState().undoStack).toEqual([]);
     expect(useUiStore.getState().toasts).toEqual([]);
     expect(await itemRepo.get(item.id)).toBeUndefined();
+  });
+});
+
+describe('rescheduleToDay (#114)', () => {
+  async function seed(f: Partial<Parameters<typeof createItem>[0]>): Promise<Item> {
+    const { kind = 'event', title = 'Item', ...rest } = f;
+    const item = createItem({ kind, title, ...rest });
+    await itemRepo.replaceAll([item]);
+    useUiStore.getState().clearUndo();
+    return item;
+  }
+  const get = async (item: Item) => (await itemRepo.get(item.id))!;
+  const occOn = (s: Item, key: string) =>
+    expandOccurrences(s, parseLocalDate(key)!, parseLocalDate(key)!).map((o) => [o.start, o.end]);
+  const timed = { start: '2026-08-10T09:00', end: '2026-08-10T10:30', allDay: false } as const;
+  it('timed preserves duration+time-of-day; one Undo restores', async () => {
+    const item = await seed(timed);
+    expect(await rescheduleToDay({ dragType: 'item', item }, '2026-08-13')).toBe(true);
+    const s = await get(item);
+    expect(s.start).toBe('2026-08-13T09:00');
+    expect(s.end).toBe('2026-08-13T10:30');
+    expect(s.dueAt).toBe('2026-08-13T09:00');
+    expect(s.history.length).toBeGreaterThan(0);
+    expect(useUiStore.getState().undoStack).toHaveLength(1);
+    await useUiStore.getState().undo();
+    const r = await get(item);
+    expect(r.start).toBe('2026-08-10T09:00');
+    expect(r.end).toBe('2026-08-10T10:30');
+  });
+  it('all-day keeps date-only shape and a null end', async () => {
+    const item = await seed({ kind: 'task', start: '2026-08-10', allDay: true });
+    expect(await rescheduleToDay({ dragType: 'item', item }, '2026-08-12')).toBe(true);
+    const s = await get(item);
+    expect(s.start).toBe('2026-08-12');
+    expect(s.end).toBeNull();
+    expect(s.dueAt).toBe('2026-08-12');
+    expect(s.allDay).toBe(true);
+  });
+  it('recurring moves only the dragged occurrence via an override', async () => {
+    const item = await seed({
+      title: 'Weekly sync',
+      start: '2026-08-10T09:00',
+      end: '2026-08-10T10:00',
+      allDay: false,
+      recurrence: { freq: 'weekly', interval: 1, weekStartsOn: 1, exceptions: [], overrides: {} },
+    });
+    expect(
+      await rescheduleToDay(
+        {
+          dragType: 'item',
+          item,
+          occurrenceKey: '2026-08-17',
+          occStart: '2026-08-17T09:00',
+          occEnd: '2026-08-17T10:00',
+          occAllDay: false,
+        },
+        '2026-08-19',
+      ),
+    ).toBe(true);
+    const s = await get(item);
+    expect(s.start).toBe('2026-08-10T09:00');
+    expect(s.recurrence?.overrides['2026-08-17']).toEqual({
+      start: '2026-08-19T09:00',
+      end: '2026-08-19T10:00',
+    });
+    expect(occOn(s, '2026-08-19')).toEqual([['2026-08-19T09:00', '2026-08-19T10:00']]);
+    expect(occOn(s, '2026-08-17').some(([start]) => dateKeyOf(start) === '2026-08-17')).toBe(false);
+  });
+  it('same-day writes nothing (no history/undo); bad dest/dateless refused', async () => {
+    const item = await seed({ ...timed, end: '2026-08-10T10:00' });
+    expect(await rescheduleToDay({ dragType: 'item', item }, '2026-08-10')).toBe(false);
+    const s = await get(item);
+    expect(s.start).toBe('2026-08-10T09:00');
+    expect(s.history).toEqual([]);
+    expect(useUiStore.getState().undoStack).toEqual([]);
+    const dateless = await seed({ kind: 'task', title: 'No date' });
+    expect(await rescheduleToDay({ dragType: 'item', item: dateless }, '2026-08-15')).toBe(false);
+    expect(await rescheduleToDay({ dragType: 'item', item }, 'not-a-date')).toBe(false);
+  });
+  it('agenda row drag with effective occ bounds moves an override occurrence (#114 Part B)', async () => {
+    const item = await seed({
+      title: 'Weekly sync',
+      start: '2026-08-10T09:00',
+      end: '2026-08-10T10:00',
+      allDay: false,
+      recurrence: { freq: 'weekly', interval: 1, weekStartsOn: 1, exceptions: [], overrides: {} },
+    });
+    // ItemCard passes effective bounds; srcStart drives the delta, occKey picks the override.
+    expect(
+      await rescheduleToDay(
+        {
+          dragType: 'item',
+          item,
+          occurrenceKey: '2026-08-17',
+          occStart: '2026-08-17T09:00',
+          occEnd: '2026-08-17T10:00',
+          occAllDay: false,
+        },
+        '2026-08-21',
+      ),
+    ).toBe(true);
+    const s = await get(item);
+    expect(s.start).toBe('2026-08-10T09:00');
+    expect(s.recurrence?.overrides['2026-08-17']).toEqual({
+      start: '2026-08-21T09:00',
+      end: '2026-08-21T10:00',
+    });
+  });
+});
+
+describe('moveItemToList (#114 Part B)', () => {
+  it('moves to a list (one undo entry), then to Inbox as null', async () => {
+    const item = createItem({ kind: 'task', title: 'Movable' });
+    await itemRepo.replaceAll([item]);
+    useUiStore.getState().clearUndo();
+    expect(await moveItemToList(item, 'list-1')).toBe(true);
+    expect((await itemRepo.get(item.id))!.listId).toBe('list-1');
+    expect(useUiStore.getState().undoStack).toHaveLength(1);
+    await useUiStore.getState().undo();
+    expect((await itemRepo.get(item.id))!.listId).toBeNull();
+    expect(await moveItemToList(item, 'inbox')).toBe(false); // already inbox (null): no write
+    expect(await moveItemToList(item, 'list-1')).toBe(true);
+    expect(await moveItemToList(item, 'inbox')).toBe(true);
+    expect((await itemRepo.get(item.id))!.listId).toBeNull();
+  });
+  it('same-target drop writes nothing (no history/undo)', async () => {
+    const item = createItem({ kind: 'task', title: 'Stationary', listId: 'list-1' });
+    await itemRepo.replaceAll([item]);
+    useUiStore.getState().clearUndo();
+    expect(await moveItemToList(item, 'list-1')).toBe(false);
+    const s = (await itemRepo.get(item.id))!;
+    expect(s.listId).toBe('list-1');
+    expect(s.history).toEqual([]);
+    expect(useUiStore.getState().undoStack).toEqual([]);
   });
 });

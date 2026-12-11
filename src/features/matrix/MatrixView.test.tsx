@@ -7,6 +7,7 @@ import { MatrixView } from './MatrixView';
 import { itemRepo, settingsRepo } from '@/db/repository';
 import { db } from '@/db/schema';
 import { createItem } from '@/domain/itemFactory';
+import { quadrantOf } from '@/domain/eisenhower';
 import { formatISODate } from '@/lib/date';
 import { DEFAULT_SETTINGS, type AppSettings } from '@/types/settings';
 import { useUiStore } from '@/store/useUiStore';
@@ -90,6 +91,12 @@ function quadrantCountBadge(host: HTMLElement, quadrantTitle: string): string {
   const badge = section.querySelector('span.rounded-full');
   expect(badge, `count badge for "${quadrantTitle}"`).not.toBeNull();
   return badge!.textContent ?? '';
+}
+
+function quadrantSection(host: HTMLElement, quadrantTitle: string): HTMLElement {
+  const heading = [...host.querySelectorAll('h2')].find((h) => h.textContent === quadrantTitle);
+  expect(heading, `quadrant heading "${quadrantTitle}"`).toBeDefined();
+  return heading!.closest('.card') as HTMLElement;
 }
 
 beforeEach(async () => {
@@ -526,8 +533,8 @@ describe('MatrixView sort and due labels (#181)', () => {
       expect(cardText(m.host, 'Future +3')).toContain('Jan 18 · in 3 days');
       expect(cardText(m.host, 'StartOnly task')).toContain('Jan 17 · in 2 days');
       expect(cardText(m.host, 'Undated task')).not.toMatch(/·\s*(overdue|Today|in \d+ days)/);
-      expect(cardEl(m.host, 'Overdue -3').querySelector('.text-rose-600')).not.toBeNull();
-      expect(cardEl(m.host, 'Future +3').querySelector('.text-rose-600')).toBeNull();
+      expect(cardEl(m.host, 'Overdue -3').querySelector('.text-danger')).not.toBeNull();
+      expect(cardEl(m.host, 'Future +3').querySelector('.text-danger')).toBeNull();
     } finally {
       await unmount(m);
     }
@@ -573,6 +580,260 @@ describe('MatrixView sort and due labels (#181)', () => {
       expect(section.textContent).not.toContain('Item 1');
     } finally {
       await unmount(m);
+    }
+  });
+});
+
+describe('MatrixView kind placement and empty placeholder (#115)', () => {
+  const titles = ['Do First', 'Schedule', 'Delegate', 'Eliminate'] as const;
+
+  async function seedKindItems() {
+    const items = [
+      // q1: high urgency + high importance
+      createItem({ kind: 'task', title: 'Kind q1 task', urgency: 'high', importance: 'high' }),
+      createItem({ kind: 'event', title: 'Kind q1 event', urgency: 'high', importance: 'high' }),
+      createItem({ kind: 'bill', title: 'Kind q1 bill', urgency: 'high', importance: 'high' }),
+      // q2: low urgency + high importance
+      createItem({ kind: 'task', title: 'Kind q2 task', urgency: 'low', importance: 'high' }),
+      createItem({ kind: 'event', title: 'Kind q2 event', urgency: 'low', importance: 'high' }),
+      createItem({ kind: 'bill', title: 'Kind q2 bill', urgency: 'low', importance: 'high' }),
+      // q3: high urgency + low importance
+      createItem({ kind: 'task', title: 'Kind q3 task', urgency: 'high', importance: 'low' }),
+      createItem({ kind: 'event', title: 'Kind q3 event', urgency: 'high', importance: 'low' }),
+      createItem({ kind: 'bill', title: 'Kind q3 bill', urgency: 'high', importance: 'low' }),
+      // q4: low urgency + low importance
+      createItem({ kind: 'task', title: 'Kind q4 task', urgency: 'low', importance: 'low' }),
+      createItem({ kind: 'event', title: 'Kind q4 event', urgency: 'low', importance: 'low' }),
+      createItem({ kind: 'bill', title: 'Kind q4 bill', urgency: 'low', importance: 'low' }),
+      // Excluded kinds, seeded at the same high/high priorities that would
+      // otherwise land them in Do First (MatrixView.tsx kind filter line).
+      createItem({ kind: 'note', title: 'Excluded note', urgency: 'high', importance: 'high' }),
+      createItem({
+        kind: 'shopping',
+        title: 'Excluded shopping',
+        urgency: 'high',
+        importance: 'high',
+      }),
+      createItem({ kind: 'goal', title: 'Excluded goal', urgency: 'high', importance: 'high' }),
+      createItem({ kind: 'habit', title: 'Excluded habit', urgency: 'high', importance: 'high' }),
+    ];
+    await itemRepo.replaceAll(items);
+    await settingsRepo.set('app', { ...DEFAULT_SETTINGS, matrixHideDone: true });
+    return items;
+  }
+
+  it('place task/event/bill in q1–q4 by urgency/importance and exclude note/shopping/goal/habit', async () => {
+    const seeded = await seedKindItems();
+    const visible = seeded.filter((i) => ['task', 'event', 'bill'].includes(i.kind));
+    const expectedByQuadrant: Record<string, string[]> = {
+      'Do First': [],
+      Schedule: [],
+      Delegate: [],
+      Eliminate: [],
+    };
+    const titleFor: Record<string, string> = {
+      q1: 'Do First',
+      q2: 'Schedule',
+      q3: 'Delegate',
+      q4: 'Eliminate',
+    };
+    for (const item of visible) expectedByQuadrant[titleFor[quadrantOf(item)]].push(item.title);
+
+    const mounted = await mountMatrix();
+    const { host } = mounted;
+    try {
+      await waitUntil(
+        () => (host.textContent ?? '').includes('Kind q4 bill'),
+        'kind-placement seed did not render',
+      );
+
+      for (const title of titles) {
+        const sectionText = quadrantSection(host, title).textContent ?? '';
+        for (const itemTitle of expectedByQuadrant[title]) {
+          expect(sectionText, `"${itemTitle}" in ${title}`).toContain(itemTitle);
+        }
+        expect(quadrantCountBadge(host, title)).toBe(String(expectedByQuadrant[title].length));
+        expect(sectionText).not.toContain('Drop items here');
+      }
+
+      const allText = host.textContent ?? '';
+      for (const excluded of [
+        'Excluded note',
+        'Excluded shopping',
+        'Excluded goal',
+        'Excluded habit',
+      ]) {
+        // Item titles can bleed from the substring 'Do First' heading etc., so
+        // assert on the full rendered text rather than a section.
+        expect(allText, `"${excluded}" excluded from matrix`).not.toContain(excluded);
+      }
+    } finally {
+      await unmount(mounted);
+    }
+  });
+
+  it('hides done and cancelled items by default and renders them when Hide completed is off', async () => {
+    await itemRepo.replaceAll([
+      createItem({ kind: 'task', title: 'Open only task', urgency: 'low', importance: 'low' }),
+      createItem({
+        kind: 'task',
+        title: 'Done hidden task',
+        status: 'done',
+        urgency: 'high',
+        importance: 'high',
+      }),
+      createItem({
+        kind: 'task',
+        title: 'Cancelled hidden task',
+        status: 'cancelled',
+        urgency: 'high',
+        importance: 'high',
+      }),
+    ]);
+    await settingsRepo.set('app', { ...DEFAULT_SETTINGS, matrixHideDone: true });
+    const mounted = await mountMatrix();
+    const { host } = mounted;
+    try {
+      await waitUntil(
+        () => (host.textContent ?? '').includes('Open only task'),
+        'hide-completed seed did not render',
+      );
+      expect(hideDoneCheckbox(host).checked).toBe(true);
+      expect(host.textContent).not.toContain('Done hidden task');
+      expect(host.textContent).not.toContain('Cancelled hidden task');
+      expect(quadrantCountBadge(host, 'Do First')).toBe('0');
+
+      await act(async () => {
+        hideDoneCheckbox(host).click();
+      });
+      await waitUntil(
+        () =>
+          (host.textContent ?? '').includes('Done hidden task') &&
+          (host.textContent ?? '').includes('Cancelled hidden task'),
+        'done/cancelled items did not render after unchecking Hide completed',
+      );
+      expect(quadrantCountBadge(host, 'Do First')).toBe('2');
+    } finally {
+      await unmount(mounted);
+    }
+  });
+
+  it('shows "Drop items here" only for empty quadrants and removes it once an item lands there', async () => {
+    await itemRepo.replaceAll([
+      createItem({ kind: 'task', title: 'Only q1 task', urgency: 'high', importance: 'high' }),
+    ]);
+    await settingsRepo.set('app', { ...DEFAULT_SETTINGS, matrixHideDone: true });
+    const mounted = await mountMatrix();
+    const { host } = mounted;
+    try {
+      await waitUntil(
+        () => (host.textContent ?? '').includes('Only q1 task'),
+        'placeholder seed did not render',
+      );
+      expect(quadrantSection(host, 'Do First').textContent).not.toContain('Drop items here');
+      for (const emptyTitle of ['Schedule', 'Delegate', 'Eliminate']) {
+        expect(quadrantSection(host, emptyTitle).textContent).toContain('Drop items here');
+        expect(quadrantCountBadge(host, emptyTitle)).toBe('0');
+      }
+      expect(quadrantCountBadge(host, 'Do First')).toBe('1');
+    } finally {
+      await unmount(mounted);
+    }
+
+    // Seed one Schedule item: the placeholder disappears for that quadrant
+    // while still-empty quadrants keep it.
+    await itemRepo.replaceAll([
+      createItem({ kind: 'task', title: 'Only q1 task', urgency: 'high', importance: 'high' }),
+      createItem({ kind: 'task', title: 'New q2 task', urgency: 'low', importance: 'high' }),
+    ]);
+    const remounted = await mountMatrix();
+    const host2 = remounted.host;
+    try {
+      await waitUntil(
+        () => (host2.textContent ?? '').includes('New q2 task'),
+        'placeholder disappearance seed did not render',
+      );
+      expect(quadrantSection(host2, 'Schedule').textContent).not.toContain('Drop items here');
+      expect(quadrantSection(host2, 'Delegate').textContent).toContain('Drop items here');
+      expect(quadrantSection(host2, 'Eliminate').textContent).toContain('Drop items here');
+    } finally {
+      await unmount(remounted);
+    }
+  });
+});
+
+describe('MatrixView per-quadrant Add presets (#115)', () => {
+  const cases: ReadonlyArray<{
+    title: string;
+    id: 'q1' | 'q2' | 'q3' | 'q4';
+    urgency: 'high' | 'low';
+    importance: 'high' | 'low';
+  }> = [
+    { title: 'Do First', id: 'q1', urgency: 'high', importance: 'high' },
+    { title: 'Schedule', id: 'q2', urgency: 'low', importance: 'high' },
+    { title: 'Delegate', id: 'q3', urgency: 'high', importance: 'low' },
+    { title: 'Eliminate', id: 'q4', urgency: 'low', importance: 'low' },
+  ];
+
+  function addButtonIn(host: HTMLElement, quadrantTitle: string): HTMLButtonElement {
+    const section = quadrantSection(host, quadrantTitle);
+    const btn = [...section.querySelectorAll('button')].find(
+      (b) => b.textContent?.replace(/\s+/g, ' ').trim() === 'Add',
+    );
+    expect(btn, `Add button for "${quadrantTitle}"`).toBeDefined();
+    return btn as HTMLButtonElement;
+  }
+
+  it('clicking each quadrant Add opens editor with a new task preset to that quadrant', async () => {
+    await itemRepo.replaceAll([
+      createItem({ kind: 'task', title: 'Seed open task', urgency: 'low', importance: 'low' }),
+    ]);
+    await settingsRepo.set('app', { ...DEFAULT_SETTINGS, matrixHideDone: true });
+    const mounted = await mountMatrix();
+    const { host } = mounted;
+    try {
+      await waitUntil(
+        () => (host.textContent ?? '').includes('Seed open task'),
+        'Add-preset seed did not render',
+      );
+
+      for (const c of cases) {
+        useUiStore.setState({
+          editor: { open: false, item: null, occurrenceKey: null, splitMode: 'all' },
+        });
+        await act(async () => {
+          addButtonIn(host, c.title).click();
+        });
+        const editor = useUiStore.getState().editor;
+        expect(editor.open, `editor open after Add in ${c.title}`).toBe(true);
+        expect(editor.item, `editor item after Add in ${c.title}`).not.toBeNull();
+        expect(editor.item!.kind).toBe('task');
+        expect(editor.item!.urgency, `urgency preset for ${c.title}`).toBe(c.urgency);
+        expect(editor.item!.importance, `importance preset for ${c.title}`).toBe(c.importance);
+        expect(editor.item!.id).toBeTruthy();
+        // A fresh derived task: no persisted row is opened by Add.
+        expect(await itemRepo.get(editor.item!.id)).toBeUndefined();
+      }
+    } finally {
+      await unmount(mounted);
+    }
+  });
+
+  it('Add button exists in every expanded quadrant section', async () => {
+    await itemRepo.replaceAll([]);
+    await settingsRepo.set('app', { ...DEFAULT_SETTINGS, matrixHideDone: true });
+    const mounted = await mountMatrix();
+    const { host } = mounted;
+    try {
+      await waitUntil(
+        () => (host.textContent ?? '').includes('Drop items here'),
+        'empty matrix did not render',
+      );
+      for (const c of cases) {
+        expect(addButtonIn(host, c.title).textContent?.replace(/\s+/g, ' ').trim()).toBe('Add');
+      }
+    } finally {
+      await unmount(mounted);
     }
   });
 });

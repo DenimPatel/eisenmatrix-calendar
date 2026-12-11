@@ -276,7 +276,7 @@ describe('HabitsView heatmap legend and text summary', () => {
     const swatches = legend!.querySelectorAll('span[class*="h-3.5"]');
     expect(swatches).toHaveLength(5);
     expect(swatches[0].classList.contains('bg-border')).toBe(true);
-    expect(swatches[4].className).toContain('bg-emerald-600');
+    expect(swatches[4].className).toContain('bg-success');
     await unmount(mounted);
   });
 
@@ -547,7 +547,7 @@ describe('HabitsView rest (#165)', () => {
       await waitForHeatmap(host, restedTitle);
       const cell = heatmapCell(host, restedTitle, '2026-07-21');
       expect(cell?.tagName).toBe('DIV');
-      expect(cell?.className).toContain('bg-amber-200');
+      expect(cell?.className).toContain('bg-warning/40');
       expect(cell?.getAttribute('title')).toBe('2026-07-21: rested');
       const grid = host.querySelector(
         `[role="group"][aria-label="${restedTitle} completion heatmap"]`,
@@ -564,6 +564,69 @@ describe('HabitsView rest (#165)', () => {
       await waitForAriaLabel(host, `Rested today: ${todayTitle}`);
       const stored = (await db.items.toArray()).find((i) => i.title === todayTitle);
       expect(stored?.recurrence?.exceptions).toContain('2026-07-22');
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      host.remove();
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('HabitsView count habits (#70 Part B)', () => {
+  it('shows 2/3, partial heatmap, tap-to-done transforms, reset returns 0/3, backfill increments', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      vi.setSystemTime(new Date('2026-07-22T12:00:00'));
+      const title = `Yoga ${++habitSeq}`;
+      const base = createItem({ kind: 'habit', title, start: '2026-07-20' });
+      (base.data as { target: { count: number; per: 'day' } }).target = { count: 3, per: 'day' };
+      await itemRepo.create({
+        ...base,
+        occurrences: {
+          '2026-07-21': { status: 'doing', completedAt: null, count: 1 },
+          '2026-07-22': { status: 'doing', completedAt: null, count: 2 },
+        },
+      });
+      await settingsRepo.set('app', { ...DEFAULT_SETTINGS, weekStartsOn: 1 });
+      await act(async () => {
+        root.render(<HabitsView />);
+      });
+      await waitForHeatmap(host, title);
+      expect(host.textContent).toContain('2/3');
+      const partial = heatmapCell(host, title, '2026-07-21');
+      expect(partial?.className).toContain('opacity-60');
+      expect(partial?.tagName).toBe('BUTTON');
+      expect(partial?.getAttribute('aria-label')).toContain('1 of 3 done');
+      const todayBtn = host.querySelector<HTMLButtonElement>(
+        `button[aria-label^="${title}, 2 of 3"]`,
+      );
+      expect(todayBtn?.getAttribute('aria-label')).toContain('tap to increment');
+      await act(async () => todayBtn!.click());
+      await waitForAriaLabel(host, 'Reset 3/3');
+      expect(
+        host
+          .querySelector(`button[aria-label^="Reset 3/3: ${title}"]`)
+          ?.getAttribute('aria-pressed'),
+      ).toBe('true');
+      await act(async () =>
+        host.querySelector<HTMLButtonElement>(`button[aria-label^="Reset 3/3: ${title}"]`)!.click(),
+      );
+      await waitForAriaLabel(host, `${title}, 0 of 3`);
+      const cell = heatmapCell(host, title, '2026-07-21');
+      await act(async () => (cell as HTMLButtonElement).click());
+      for (let i = 0; i < 200; i++) {
+        await act(async () => new Promise((r) => setTimeout(r, 5)));
+        if (heatmapCell(host, title, '2026-07-21')?.getAttribute('aria-label')?.includes('2 of 3'))
+          break;
+      }
+      expect(heatmapCell(host, title, '2026-07-21')?.getAttribute('aria-label')).toContain(
+        '2 of 3 done',
+      );
     } finally {
       await act(async () => {
         root.unmount();

@@ -31,7 +31,7 @@ import { Button } from '@/components/ui/Button';
 import { useUiStore } from '@/store/useUiStore';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { QUADRANTS } from '@/domain/eisenhower';
-import { patchItem, setPriority, updateOccurrence } from '@/domain/itemActions';
+import { moveItemToList, rescheduleToDay, setPriority } from '@/domain/itemActions';
 import { createItem } from '@/domain/itemFactory';
 import { formatISODate } from '@/lib/date';
 
@@ -73,22 +73,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
 
     if (drop.dropType === 'list') {
-      await patchItem(item.id, { listId: drop.listId }, { silent: true });
+      await moveItemToList(item, drop.listId);
       return;
     }
 
     if (drop.dropType === 'day') {
-      const timeOfDay = !item.allDay && item.start?.includes('T') ? item.start.slice(11, 16) : null;
-      const nextStart = timeOfDay ? `${drop.dateKey}T${timeOfDay}` : drop.dateKey;
-      if (item.recurrence && drag.occurrenceKey) {
-        await updateOccurrence(item, drag.occurrenceKey, { start: nextStart });
-      } else {
-        await patchItem(
-          item.id,
-          { start: nextStart, dueAt: nextStart, allDay: !timeOfDay },
-          { silent: true },
-        );
-      }
+      await rescheduleToDay(drag, drop.dateKey); // #114: duration- and time-preserving
+      return;
     }
   };
 

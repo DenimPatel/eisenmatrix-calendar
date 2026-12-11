@@ -8,7 +8,7 @@ import * as axeMatchers from 'vitest-axe/matchers';
 expect.extend(axeMatchers);
 import { TodayView } from './TodayView';
 import { WeeklyReview, type WeeklyReviewProps } from './WeeklyReview';
-import type { WeeklyReviewStats } from '@/domain/stats';
+import { overdueOccurrences, type WeeklyReviewStats } from '@/domain/stats';
 import { db } from '@/db/schema';
 import { createItem } from '@/domain/itemFactory';
 import { expandOccurrences } from '@/domain/recurrence';
@@ -82,6 +82,7 @@ function agendaHeading(host: HTMLElement): HTMLElement | undefined {
 
 beforeEach(async () => {
   await db.items.clear();
+  await db.lists.clear();
   await db.settings.clear();
   useUiStore.getState().closeEditor();
 });
@@ -357,6 +358,119 @@ function showLessButton(section: HTMLElement | undefined): HTMLButtonElement | u
 function countText(section: HTMLElement | undefined, needle: string): number {
   return (section?.textContent ?? '').split(needle).length - 1;
 }
+
+describe('TodayView overdue without a silent cutoff (#71)', () => {
+  const day = (offset: number) => formatISODate(addDays(new Date(), offset));
+
+  it('lists 46-day and 90-day overdue items with a true badge and +N more count', async () => {
+    await db.items.bulkPut([
+      createItem({ kind: 'task', title: 'Ancient46', start: day(-46) }),
+      createItem({ kind: 'task', title: 'Ancient90', start: day(-90) }),
+      createItem({ kind: 'task', title: 'Ancient2y', start: day(-730) }),
+      ...Array.from({ length: 5 }, (_, i) =>
+        createItem({ kind: 'task', title: `Recent overdue ${i}`, start: day(-1) }),
+      ),
+    ]);
+    const mounted = await mount(<TodayView />);
+
+    await waitForText(mounted.host, 'Overdue8');
+    const section = sectionByTitle(mounted.host, 'Overdue')!;
+    expect(section.querySelector('h2')?.textContent).toBe('Overdue8');
+    expect(countText(section, 'Recent overdue ')).toBe(5);
+    expect(countText(section, 'Ancient')).toBe(1);
+    expect(moreButton(section)?.textContent).toBe('+2 more');
+
+    await act(async () => {
+      moreButton(section)!.click();
+    });
+    const expanded = sectionByTitle(mounted.host, 'Overdue')!;
+    expect(expanded.textContent).toContain('Ancient46');
+    expect(expanded.textContent).toContain('Ancient90');
+    expect(expanded.textContent).toContain('Ancient2y');
+    expect(expanded.textContent).toContain('730d ago');
+    expect(showLessButton(expanded)).toBeDefined();
+    expect(moreButton(expanded)).toBeUndefined();
+    await mounted.unmount();
+  });
+
+  it('feeds the Weekly Review carry-over from the same unbounded overdue set', async () => {
+    await db.lists.add({
+      id: 'list-1',
+      name: 'Work',
+      kind: 'project',
+      color: 'accent',
+      icon: 'list',
+      order: 0,
+      archivedAt: null,
+      createdAt: 0,
+      updatedAt: 0,
+    });
+    await db.items.bulkPut([
+      createItem({ kind: 'task', title: 'Review ancient', start: day(-90), listId: 'list-1' }),
+      createItem({ kind: 'task', title: 'Review recent', start: day(-2), listId: 'list-1' }),
+    ]);
+    const mounted = await mount(<TodayView />);
+
+    await waitForText(mounted.host, 'Overdue2');
+    const review = Array.from(mounted.host.querySelectorAll('section')).find((s) =>
+      s.querySelector('h2')?.textContent?.startsWith('Weekly review'),
+    )!;
+    expect(review.textContent).toContain('Task · Work · 2');
+    await mounted.unmount();
+  });
+
+  it('runs triage actions on an ancient row and removes it with a true count drop', async () => {
+    const ancient = createItem({ kind: 'task', title: 'Triage ancient', start: day(-90) });
+    await db.items.bulkPut([
+      ancient,
+      createItem({ kind: 'task', title: 'Triage keep', start: day(-1) }),
+    ]);
+    const mounted = await mount(<TodayView />);
+
+    await waitForText(mounted.host, 'Overdue2');
+    const done = mounted.host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Mark Triage ancient as done"]',
+    )!;
+    expect(done).not.toBeNull();
+    await act(async () => {
+      done.click();
+    });
+
+    for (let attempt = 0; attempt < 200; attempt++) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      });
+      if (sectionByTitle(mounted.host, 'Overdue')?.querySelector('h2')?.textContent === 'Overdue1')
+        break;
+    }
+    expect(sectionByTitle(mounted.host, 'Overdue')?.querySelector('h2')?.textContent).toBe(
+      'Overdue1',
+    );
+    expect((await db.items.get(ancient.id))?.occurrences[day(-90)]?.status).toBe('done');
+    await mounted.unmount();
+  });
+
+  it('tallies an ancient daily series instantly without materializing its age', () => {
+    const ancientBase = createItem({ kind: 'task', title: 'Ancient daily', start: '2005-01-01' });
+    const ancient: Item = {
+      ...ancientBase,
+      recurrence: {
+        freq: 'daily',
+        interval: 1,
+        weekStartsOn: 1,
+        exceptions: [],
+        overrides: {},
+      },
+    };
+    const started = performance.now();
+    const result = overdueOccurrences([ancient], todayKey(), 6);
+    const elapsed = performance.now() - started;
+    expect(result.occurrences.length).toBe(6);
+    expect(result.total).toBeGreaterThan(7000);
+    expect(result.capped).toBe(true);
+    expect(elapsed).toBeLessThan(500);
+  });
+});
 
 describe("TodayView what's next", () => {
   it('promotes the timed task over an all-day note', async () => {
@@ -963,6 +1077,8 @@ describe('WeeklyReview', () => {
   const props = (over: Partial<WeeklyReviewProps> = {}): WeeklyReviewProps => ({
     stats: STATS,
     carryOver: [],
+    total: 0,
+    listNames: new Map(),
     recent: [],
     now: NOW,
     onOpen: vi.fn(),
@@ -982,20 +1098,24 @@ describe('WeeklyReview', () => {
   });
 
   it('opens items from carry-over Open and recent-change rows', async () => {
-    const carry = createItem({ kind: 'task', title: 'Write report' });
+    const carry = createItem({
+      kind: 'task',
+      title: 'Write report',
+      start: '2024-03-10',
+      listId: 'l1',
+    });
     const recentItem = createItem({ kind: 'task', title: 'Pay rent' });
     const onOpen = vi.fn();
+    const occs = expandOccurrences(
+      carry,
+      new Date('2024-03-10T00:00:00'),
+      new Date('2024-03-10T00:00:00'),
+    );
+    expect(occs).toHaveLength(1);
     const p = props({
-      carryOver: [
-        {
-          kind: 'task',
-          listId: 'l1',
-          listName: 'Work',
-          count: 2,
-          item: carry,
-          occKey: '2024-03-10',
-        },
-      ],
+      carryOver: [occs[0]],
+      total: 1,
+      listNames: new Map([['l1', 'Work']]),
       recent: [
         {
           item: recentItem,
@@ -1006,7 +1126,7 @@ describe('WeeklyReview', () => {
       onOpen,
     });
     const { host, unmount } = await mount(<WeeklyReview {...p} />);
-    expect(host.textContent).toContain('Task · Work · 2');
+    expect(host.textContent).toContain('Task · Work · 1');
     expect(host.textContent).toContain('Completed “Pay rent”');
     expect(host.textContent).toContain('2h ago');
     const openBtn = host.querySelector<HTMLButtonElement>('button[aria-label^="Open Task"]');
@@ -1036,5 +1156,50 @@ describe('WeeklyReview', () => {
     const { host, unmount } = await mount(<WeeklyReview {...p} />);
     expect(host.textContent).toContain('No activity yet');
     await unmount();
+  });
+});
+
+describe('TodayView count habits (#70 Part B)', () => {
+  const countHabit = (title: string, count = 2, todayStatus?: 'doing') => {
+    const key = todayKey();
+    const base = createItem({ kind: 'habit', title, start: key });
+    (base.data as { target: { count: number; per: 'day' | 'week' | 'month' } }).target = {
+      count: 3,
+      per: 'day',
+    };
+    return {
+      ...base,
+      occurrences: todayStatus ? { [key]: { status: todayStatus, completedAt: null, count } } : {},
+    };
+  };
+  const tapUntil = async (host: HTMLElement, label: string) => {
+    for (let i = 0; i < 200; i++) {
+      await act(async () => new Promise((r) => setTimeout(r, 5)));
+      const b = host.querySelector<HTMLButtonElement>(`button[aria-label^="${label}"]`);
+      if (b) return b;
+    }
+    throw new Error(`never became ${label}`);
+  };
+
+  it('shows 2/3 in Today, taps to done then resets on tap-at-target (no 1/3 chrome on boolean)', async () => {
+    const weekly = createItem({ kind: 'habit', title: `Yoga ${++habitSeq}`, start: todayKey() });
+    (weekly.data as { target: { count: number; per: 'day' | 'week' | 'month' } }).target = {
+      count: 3,
+      per: 'week',
+    };
+    await db.items.bulkPut([countHabit(`Water ${++habitSeq}`, 2, 'doing'), weekly]);
+    const mounted = await mount(<TodayView />);
+    await waitForText(mounted.host, '2/3');
+    expect(mounted.host.textContent).toContain('2/3');
+    const btn = await tapUntil(mounted.host, `Water`);
+    expect(btn.getAttribute('aria-label')).toContain('2 of 3 done today');
+    expect(btn.getAttribute('aria-label')).toContain('tap to increment');
+    await act(async () => btn.click());
+    const doneBtn = await tapUntil(mounted.host, 'Reset 3/3');
+    expect(doneBtn.getAttribute('aria-pressed')).toBe('true');
+    await act(async () => doneBtn.click());
+    expect((await tapUntil(mounted.host, 'Water')).getAttribute('aria-label')).toContain('0 of 3');
+    expect(mounted.host.textContent).not.toContain('0/1');
+    await mounted.unmount();
   });
 });

@@ -13,7 +13,7 @@ const variants: Record<Variant, string> = {
   primary: 'bg-accent text-accent-fg hover:opacity-90 shadow-sm',
   ghost: 'text-fg hover:bg-elevated',
   outline: 'border border-border bg-surface text-fg hover:bg-elevated',
-  danger: 'bg-rose-600 text-white hover:bg-rose-700 shadow-sm',
+  danger: 'bg-danger text-accent-fg hover:opacity-90 shadow-sm',
   subtle: 'bg-elevated text-fg hover:bg-border',
 };
 

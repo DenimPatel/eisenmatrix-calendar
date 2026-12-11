@@ -1,13 +1,20 @@
 import {
   addDays,
   addMonths,
+  dateKeyOf,
+  endOfDay,
   formatISODate,
   parseLocalDate,
   startOfDay,
   startOfMonth,
   startOfWeek,
 } from '@/lib/date';
-import { expandOccurrences } from './recurrence';
+import {
+  buildOccurrence,
+  expandOccurrences,
+  occurrencesBeforeKey,
+  resolveOccurrenceStatus,
+} from './recurrence';
 import type { Item, Occurrence } from '@/types';
 
 export interface CompletionStats {
@@ -25,7 +32,16 @@ export function completionStats(occurrences: Occurrence[]): CompletionStats {
 export function itemCompletionStats(item: Item, from: Date, to: Date): CompletionStats {
   // Rested days are recurrence exceptions, which expansion drops, so they never
   // enter the denominator (rest == editor skip here; see habitStreak).
-  return completionStats(expandOccurrences(item, from, to));
+  const occurrences = expandOccurrences(item, from, to);
+  // Count habits (#70): done when count >= target; partial = count/target credit.
+  const target = item.kind === 'habit' ? Math.max(1, Number(item.data?.target?.count) || 1) : 1;
+  if (target > 1) {
+    const total = occurrences.length;
+    const done = occurrences.filter((o) => (o.count ?? 0) >= target).length;
+    const credit = occurrences.reduce((sum, o) => sum + Math.min(1, (o.count ?? 0) / target), 0);
+    return { total, done, rate: total === 0 ? 0 : Math.round((credit / total) * 100) };
+  }
+  return completionStats(occurrences);
 }
 
 function periodStart(date: Date, per: 'day' | 'week' | 'month', weekStartsOn: 0 | 1): Date {
@@ -45,6 +61,32 @@ export interface StreakResult {
   lastAt: string | null;
 }
 
+/**
+ * Current-period progress for a habit target (#70 Part B): the same period
+ * buckets `habitStreak` completes, summed over occurrences visible in them.
+ * Day target: today's count. Week/month: occurrences earlier in this period
+ * plus today's tap. Pure on the item; views don't re-derive buckets.
+ */
+export function habitPeriodProgress(
+  item: Item,
+  today: Date,
+  occurrences?: Occurrence[],
+): { count: number; target: number; done: boolean } {
+  if (item.kind !== 'habit') return { count: 0, target: 1, done: false };
+  const target = Math.max(1, Math.floor(Number(item.data?.target?.count) || 1));
+  const per = item.data?.target?.per ?? 'day';
+  const weekStartsOn = item.recurrence?.weekStartsOn ?? 1;
+  const from = periodStart(today, per, weekStartsOn);
+  const occs = occurrences ?? expandOccurrences(item, from, endOfDay(today));
+  const count = occs.reduce(
+    (sum, o) =>
+      sum +
+      (o.occKey >= formatISODate(from) && o.occKey <= formatISODate(today) ? (o.count ?? 0) : 0),
+    0,
+  );
+  return { count, target, done: count >= target };
+}
+
 /** Compute habit streaks from stored occurrence state. */
 export function habitStreak(item: Item, today = new Date()): StreakResult {
   if (item.kind !== 'habit') return { current: 0, best: 0, lastAt: null };
@@ -60,10 +102,16 @@ export function habitStreak(item: Item, today = new Date()): StreakResult {
   let lastAt: string | null = null;
 
   for (const occ of occurrences) {
-    if (occ.status !== 'done') continue;
+    const delta = Math.max(0, Math.floor(occ.count ?? (occ.status === 'done' ? 1 : 0)));
+    if (delta <= 0) continue;
     const key = formatISODate(periodStart(occ.date, per, weekStartsOn));
-    doneByPeriod.set(key, (doneByPeriod.get(key) ?? 0) + 1);
-    if (!lastAt || occ.occKey > lastAt) lastAt = occ.occKey;
+    doneByPeriod.set(key, (doneByPeriod.get(key) ?? 0) + delta);
+  }
+  for (const occ of occurrences) {
+    if ((occ.count ?? 0) <= 0) continue;
+    const key = formatISODate(periodStart(occ.date, per, weekStartsOn));
+    if ((doneByPeriod.get(key) ?? 0) >= targetCount && (!lastAt || occ.occKey > lastAt))
+      lastAt = occ.occKey;
   }
 
   // Rest and editor skip share storage: occKeys in `recurrence.exceptions`
@@ -310,6 +358,105 @@ export interface CarryOverGroup {
   count: number;
   item: Item;
   occKey: string;
+}
+
+/** Days materialized per item; anything older contributes only to the total. */
+export const OVERDUE_RECENT_WINDOW_DAYS = 45;
+
+export interface OverdueResult {
+  /** Newest-first occurrences to render, at most `limit` (or all when `limit` is 0-unbounded via Infinity). */
+  occurrences: Occurrence[];
+  /** True number of overdue occurrences at any age. */
+  total: number;
+  /** Whether `total` exceeds the materialized rows (only with a finite cap). */
+  capped: boolean;
+}
+
+function isOverdueStatus(status: string): boolean {
+  return status === 'todo' || status === 'doing';
+}
+
+function countOverdueBefore(item: Item, boundaryKey: string): number {
+  const rule = item.recurrence;
+  if (!rule) {
+    const startKey = item.start ?? item.dueAt;
+    if (!startKey || startKey >= boundaryKey) return 0;
+    return isOverdueStatus(resolveOccurrenceStatus(item, startKey).status) ? 1 : 0;
+  }
+  let count = occurrencesBeforeKey(item, rule, boundaryKey);
+  for (const exc of rule.exceptions ?? []) {
+    if (exc < boundaryKey) count--;
+  }
+  for (const [key, state] of Object.entries(item.occurrences ?? {})) {
+    if (key >= boundaryKey) continue;
+    if (isOverdueStatus(state.status)) count--;
+    else count++;
+  }
+  if (item.kind === 'bill' && item.data?.payments) {
+    for (const key of Object.keys(item.data.payments)) {
+      if (key >= boundaryKey) continue;
+      // Only payment-only keys adjust: a key with its own state was already
+      // counted by the state loop above.
+      if (item.occurrences?.[key]) continue;
+      count--;
+    }
+  }
+  for (const [key, override] of Object.entries(rule.overrides ?? {})) {
+    if (key >= boundaryKey) continue;
+    const effKey = override?.start ? dateKeyOf(override.start) : key;
+    if (effKey && effKey >= boundaryKey) count--;
+  }
+  return Math.max(0, count);
+}
+
+/**
+ * Overdue occurrences for `items` (non-habit, non-archived), newest first.
+ * There is no lower bound: anything before `todayKey` is overdue, however
+ * old. Occurrences are materialized only from the recent window (expanded
+ * cheaply by the #108/#109 jumps); older ages are tallied arithmetically,
+ * so the cost is O(window length), never O(series age), and the returned
+ * rows are capped at `limit` while `total` stays exact. Today’s Overdue
+ * section and the Weekly Review carry-over groups both read this result,
+ * so they always agree on the same set.
+ */
+export function overdueOccurrences(items: Item[], todayKey: string, limit: number): OverdueResult {
+  const today = parseLocalDate(todayKey);
+  if (!today) return { occurrences: [], total: 0, capped: false };
+  const windowStart = addDays(today, -OVERDUE_RECENT_WINDOW_DAYS);
+  const windowStartKey = formatISODate(windowStart);
+  const windowEnd = addDays(today, -1);
+  const wanted = Number.isFinite(limit) ? Math.max(0, limit) : Number.POSITIVE_INFINITY;
+  const occurrences: Occurrence[] = [];
+  let total = 0;
+
+  for (const item of items) {
+    if (item.kind === 'habit' || item.archivedAt) continue;
+    const inWindow = expandOccurrences(item, windowStart, windowEnd).filter((occ) =>
+      isOverdueStatus(occ.status),
+    );
+    total += inWindow.length;
+    if (occurrences.length < wanted)
+      occurrences.push(...inWindow.slice(0, wanted - occurrences.length));
+    total += countOverdueBefore(item, windowStartKey);
+    if (!item.recurrence && occurrences.length < wanted) {
+      const startKey = item.start ?? item.dueAt;
+      const parsed = startKey ? parseLocalDate(startKey) : null;
+      if (startKey && parsed && startKey < windowStartKey) {
+        const occ = buildOccurrence(item, parsed);
+        const already = occurrences.some(
+          (o) => o.item.id === occ.item.id && o.occKey === occ.occKey,
+        );
+        if (isOverdueStatus(occ.status) && !already) occurrences.push(occ);
+      }
+    }
+  }
+
+  occurrences.sort(
+    (a, b) =>
+      (b.start ?? b.occKey).localeCompare(a.start ?? a.occKey) || b.occKey.localeCompare(a.occKey),
+  );
+  const capped = Number.isFinite(wanted) && total > occurrences.length;
+  return { occurrences, total, capped };
 }
 
 /** Overdue occurrences grouped by kind + list, newest group first by count desc. */

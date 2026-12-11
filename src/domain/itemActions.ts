@@ -4,7 +4,9 @@ import {
   calendarDaysBetween,
   dateKeyOf,
   formatISODate,
+  formatISODateTime,
   parseLocalDate,
+  addDays as addDaysToDate,
   startOfDay,
   endOfDay,
 } from '@/lib/date';
@@ -13,10 +15,12 @@ import { notifyQuotaExceeded } from '@/lib/quota';
 import {
   expandOccurrences,
   hasOccurrenceOnOrAfter,
+  occurrenceCount,
   resolveOccurrenceStatus,
   splitSeries,
 } from './recurrence';
 import { createItem } from './itemFactory';
+import type { ItemDragData } from '@/features/shell/dnd';
 import { completeOccurrencePatch } from './completeOccurrence';
 import type { ShoppingLineDraft } from './quickadd';
 import { pruneExpiredAbsolute } from './reminders';
@@ -768,13 +772,62 @@ export async function toggleHabitOccurrence(habit: Item): Promise<void> {
   const stored = (await itemRepo.get(habit.id)) ?? habit;
   const occ = expandOccurrences(stored, startOfDay(new Date()), endOfDay(new Date()))[0];
   if (!occ) return;
-  await toggleDone(stored, occ.occKey);
+  await toggleHabitCount(stored, occ.occKey);
+}
+
+/**
+ * Count-habit tap (#70 Option A): +1 up to target, tap at target resets to 0.
+ * 1x habits toggle as before. One atomic write = one undo entry per tap.
+ */
+async function toggleHabitCount(stored: Item, occKey: string): Promise<void> {
+  const target = stored.kind === 'habit' ? Math.max(1, Number(stored.data?.target?.count) || 1) : 0;
+  if (target <= 1 || stored.kind !== 'habit') {
+    await toggleDone(stored, occKey);
+    return;
+  }
+  if (stored.occurrences[occKey]?.status === 'cancelled') return;
+  const hint = occurrenceCount(stored, occKey);
+  const timestamp = Date.now();
+  const title = stored.title || 'Untitled habit';
+  await patchItemAtomic(
+    stored.id,
+    (fresh) => {
+      if (fresh.kind !== 'habit') return null;
+      const cur = occurrenceCount(fresh, occKey);
+      const value = cur >= target ? 0 : Math.min(target, cur + 1);
+      const prev = fresh.occurrences[occKey];
+      const done = value >= target;
+      const state: OccurrenceState = {
+        ...prev,
+        status: done ? 'done' : value > 0 ? 'doing' : 'todo',
+        completedAt: done ? (prev?.completedAt ?? timestamp) : null,
+        count: value,
+      };
+      const occurrences = { ...fresh.occurrences, [occKey]: state };
+      const rule = withoutOverrideStatus(fresh, occKey);
+      const patch: ItemPatch = { occurrences };
+      if (rule !== fresh.recurrence) patch.recurrence = rule;
+      const derived = streakPatch({ ...fresh, occurrences });
+      if (derived) Object.assign(patch, derived);
+      return patch;
+    },
+    {
+      silent: true,
+      undoToast:
+        hint >= target
+          ? `Completed “${title}”`
+          : hint === 0 && stored.occurrences[occKey]
+            ? `Reset “${title}”`
+            : `Logged ${hint + 1}/${target} “${title}”`,
+    },
+  );
 }
 
 /**
  * Toggle a habit occurrence on `occKey` for recent backfill only: the key must be a
  * scheduled occurrence within the last 7 days (today included). Future, non-scheduled
  * and older keys write nothing, preserving #120. The stored row is authoritative.
+ * Count habits increment that day exactly like today's tap (same guards).
  */
 export async function toggleHabitOccurrenceOn(habit: Item, occKey: string): Promise<void> {
   const stored = (await itemRepo.get(habit.id)) ?? habit;
@@ -786,7 +839,7 @@ export async function toggleHabitOccurrenceOn(habit: Item, occKey: string): Prom
     (o) => o.occKey === occKey,
   );
   if (!occ) return;
-  await toggleDone(stored, occ.occKey);
+  await toggleHabitCount(stored, occ.occKey);
 }
 
 export async function setPriority(
@@ -795,6 +848,55 @@ export async function setPriority(
   importance: Priority,
 ): Promise<void> {
   await patchItem(item.id, { urgency, importance }, { silent: true });
+}
+
+// Shift a local date(-time) by whole calendar days, preserving time-of-day/shape; null if empty.
+function shiftValueDays(value: string | null | undefined, days: number): string | null {
+  if (!value || days === 0) return value ?? null;
+  const parsed = parseLocalDate(value);
+  if (!parsed) return value;
+  const shifted = addDaysToDate(parsed, days);
+  return value.includes('T') ? formatISODateTime(shifted) : formatISODate(shifted);
+}
+
+// Reschedule a dragged occurrence onto `dateKey`, preserving duration/time (#114): a recurring
+// item moves only this occurrence via an override (series anchor untouched); a plain item patches
+// start/end/dueAt. Same-day (or bad/dateless) drops write nothing. Resolves to whether a row was written.
+export async function rescheduleToDay(drag: ItemDragData, dateKey: string): Promise<boolean> {
+  const dest = parseLocalDate(dateKey);
+  if (!dest) return false;
+  const stored = (await itemRepo.get(drag.item.id)) ?? drag.item; // stored row is authoritative
+  const srcStart = drag.occStart ?? stored.start;
+  const srcDate = srcStart ? parseLocalDate(srcStart) : null;
+  if (!srcDate) return false;
+  const days = calendarDaysBetween(srcDate, dest);
+  if (days === 0) return false;
+  const nextStart = shiftValueDays(srcStart, days);
+  const nextEnd = shiftValueDays(drag.occEnd !== undefined ? drag.occEnd : stored.end, days);
+  if (stored.recurrence) {
+    const key = drag.occurrenceKey ?? dateKeyOf(stored.start) ?? dateKeyOf(srcStart);
+    if (!key) return false;
+    await updateOccurrence(stored, key, { start: nextStart!, end: nextEnd ?? undefined });
+    return true;
+  }
+  const patch: ItemPatch = { start: nextStart, allDay: drag.occAllDay ?? stored.allDay };
+  if (stored.dueAt && dateKeyOf(stored.dueAt) === dateKeyOf(stored.start))
+    patch.dueAt = shiftValueDays(stored.dueAt, days);
+  if (nextEnd !== undefined) patch.end = nextEnd;
+  const result = await patchItemAtomic(stored.id, (fresh) => (fresh.recurrence ? null : patch), {
+    silent: true,
+  });
+  return result !== undefined;
+}
+
+// Move an item to another list (#114 Part B; 'inbox' is the virtual no-list bucket → null).
+// Same-target drops write nothing. Used by the AppShell `list:` drop case.
+export async function moveItemToList(item: Item, listId: string): Promise<boolean> {
+  const target = listId === 'inbox' ? null : listId;
+  const stored = (await itemRepo.get(item.id)) ?? item;
+  if (stored.listId === target) return false;
+  await patchItem(stored.id, { listId: target }, { silent: true });
+  return true;
 }
 
 // Quick-log numeric goal progress: atomic read-modify-write, silent, history-free.

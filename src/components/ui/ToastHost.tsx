@@ -47,9 +47,9 @@ export function ToastHost() {
             className={cn(
               'shrink-0',
               toast.tone === 'success'
-                ? 'text-emerald-500'
+                ? 'text-success'
                 : toast.tone === 'error'
-                  ? 'text-rose-500'
+                  ? 'text-danger'
                   : 'text-accent',
             )}
           >

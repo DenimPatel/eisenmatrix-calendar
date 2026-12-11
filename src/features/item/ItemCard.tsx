@@ -16,6 +16,9 @@ export interface ItemCardProps {
   occurrenceKey?: string | null;
   /** Resolved occurrence start; overrides `item.start` for the time label. */
   start?: string | null;
+  // Effective occurrence bounds for a calendar agenda row; a day-cell drop reschedules via rescheduleToDay (#114 Part B).
+  end?: string | null;
+  allDay?: boolean;
   status?: ItemStatus;
   /** Matrix-only due label (date + relative); other views omit it. */
   due?: string | null;
@@ -39,6 +42,8 @@ export function ItemCard({
   item,
   occurrenceKey = null,
   start,
+  end,
+  allDay,
   status,
   due,
   overdue,
@@ -53,7 +58,15 @@ export function ItemCard({
 }: ItemCardProps) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: occurrenceKey ? `${item.id}:${occurrenceKey}` : item.id,
-    data: { dragType: 'item', item, occurrenceKey },
+    // Pass effective bounds only for occurrence cards; plain items (e.g. ListView rows) carry series values.
+    data: {
+      dragType: 'item',
+      item,
+      occurrenceKey,
+      ...(occurrenceKey && start !== undefined
+        ? { occStart: start, occEnd: end ?? null, occAllDay: allDay }
+        : {}),
+    },
     disabled: dragDisabled,
   });
 
@@ -99,7 +112,7 @@ export function ItemCard({
             className={cn(
               'flex h-4 w-4 items-center justify-center rounded-full border motion-safe:transition-colors',
               done
-                ? 'border-emerald-500 bg-emerald-500 text-white'
+                ? 'border-success bg-success text-accent-fg'
                 : 'border-border group-hover/toggle:border-accent',
             )}
           >
@@ -143,7 +156,7 @@ export function ItemCard({
                 <span
                   className={cn(
                     'inline-flex items-center gap-1 text-[0.6875rem] font-medium',
-                    overdue ? 'text-rose-600 dark:text-rose-400' : 'text-muted',
+                    overdue ? 'text-danger' : 'text-muted',
                   )}
                 >
                   {due}
