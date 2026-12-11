@@ -2,8 +2,8 @@ import { ProgressRing } from '@/components/ui/ProgressRing';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { ITEM_KIND_LABELS } from '@/lib/labels';
-import type { CarryOverGroup, RecentChange, WeeklyReviewStats } from '@/domain/stats';
-import type { Item, ItemKind } from '@/types';
+import { carryOverGroups, type RecentChange, type WeeklyReviewStats } from '@/domain/stats';
+import type { Item, ItemKind, Occurrence } from '@/types';
 
 const lbl = (s: React.ReactNode) => (
   <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">{s}</h3>
@@ -37,13 +37,26 @@ const rel = (ts: number, now: number) => {
 
 export interface WeeklyReviewProps {
   stats: WeeklyReviewStats;
-  carryOver: CarryOverGroup[];
+  /** Overdue occurrences (newest first); groups are derived here from these rows. */
+  carryOver: Occurrence[];
+  /** True overdue total, which may exceed the materialized `carryOver` rows. */
+  total: number;
+  listNames: Map<string, string>;
   recent: RecentChange[];
   now: number;
   onOpen: (item: Item, occKey?: string | null) => void;
 }
 
-export function WeeklyReview({ stats, carryOver, recent, now, onOpen }: WeeklyReviewProps) {
+export function WeeklyReview({
+  stats,
+  carryOver,
+  total,
+  listNames,
+  recent,
+  now,
+  onOpen,
+}: WeeklyReviewProps) {
+  const groups = carryOverGroups(carryOver, listNames);
   const { thisWeek, lastWeek, delta, streak, bills, habitAdherence } = stats;
   const empty = thisWeek.total === 0 && lastWeek.total === 0 && recent.length === 0;
   const chip = (
@@ -57,7 +70,7 @@ export function WeeklyReview({ stats, carryOver, recent, now, onOpen }: WeeklyRe
         <h2 className="text-sm font-semibold text-fg">Weekly review</h2>
         {chip}
       </div>
-      {empty && carryOver.length === 0 ? (
+      {empty && total === 0 ? (
         <p className="text-sm text-muted">No activity yet</p>
       ) : (
         <>
@@ -120,11 +133,11 @@ export function WeeklyReview({ stats, carryOver, recent, now, onOpen }: WeeklyRe
           </div>
           <div className="space-y-2">
             {lbl('Carry-over')}
-            {carryOver.length === 0 ? (
+            {groups.length === 0 ? (
               <p className="text-sm text-muted">Nothing carries over</p>
             ) : (
               <ul className="space-y-1.5">
-                {carryOver.map((g) => (
+                {groups.map((g) => (
                   <li
                     key={`${g.kind}|${g.listId ?? ''}`}
                     className="flex items-center justify-between gap-2"

@@ -369,7 +369,7 @@ export function resolveOccurrenceTitle(item: Item, occKey: string): string {
   return item.recurrence?.overrides?.[occKey]?.title ?? item.title;
 }
 
-function buildOccurrence(item: Item, date: Date): Occurrence {
+export function buildOccurrence(item: Item, date: Date): Occurrence {
   const rule = item.recurrence;
   const occKey = toOccKey(date);
   const override: OccurrenceOverride | undefined = rule?.overrides?.[occKey];
@@ -532,7 +532,7 @@ export function withOccurrenceState(
  * and both `count` and `until` cap the tally. The split may land between two occurrences,
  * so only days strictly before `fromKey` are counted.
  */
-function occurrencesBeforeKey(item: Item, rule: RecurrenceRule, fromKey: string): number {
+export function occurrencesBeforeKey(item: Item, rule: RecurrenceRule, fromKey: string): number {
   const seriesStart = seriesStartOf(item);
   const boundary = parseLocalDate(fromKey);
   if (!seriesStart || !boundary) return 0;

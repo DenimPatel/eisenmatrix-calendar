@@ -30,7 +30,7 @@ import {
   habitStreak,
   weeklyReviewStats,
   recentChanges,
-  carryOverGroups,
+  overdueOccurrences,
 } from '@/domain/stats';
 import { selectNextUp } from '@/domain/nextUp';
 import { parseLocalDate } from '@/lib/date';
@@ -180,9 +180,11 @@ export function TodayView() {
   const todayEnd = endOfDay(now);
 
   const todays = useOccurrences(items, todayStart, todayEnd);
-  const overdue = useOccurrences(items, addDays(todayStart, -45), addDays(todayStart, -1)).filter(
-    (occ) => occ.status !== 'done' && occ.status !== 'cancelled' && occ.item.kind !== 'habit',
+  const overdueResult = useMemo(
+    () => overdueOccurrences(items, formatISODate(todayStart), Number.POSITIVE_INFINITY),
+    [items, keyDay],
   );
+  const overdue = overdueResult.occurrences;
   const weekAhead = useOccurrences(items, todayStart, addDays(todayEnd, 7));
   const tomorrowStart = addDays(todayStart, 1);
   const tomorrowKey = formatISODate(tomorrowStart);
@@ -237,10 +239,6 @@ export function TodayView() {
     [items, reviewTodayKey],
   );
   const reviewRecent = useMemo(() => recentChanges(items, reviewTodayKey), [items, reviewTodayKey]);
-  const reviewCarryOver = useMemo(
-    () => carryOverGroups(overdue, new Map(lists.map((list) => [list.id, list.name]))),
-    [overdue, lists],
-  );
 
   const renderHabit = ({
     habit,
@@ -559,7 +557,9 @@ export function TodayView() {
 
           <WeeklyReview
             stats={reviewStats}
-            carryOver={reviewCarryOver}
+            carryOver={overdue}
+            total={overdueResult.total}
+            listNames={new Map(lists.map((list) => [list.id, list.name]))}
             recent={reviewRecent}
             now={now.getTime()}
             onOpen={(item, occKey) => openEditor(item, occKey)}
