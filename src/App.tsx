@@ -17,6 +17,7 @@ import { ReminderRuntime } from '@/pwa/ReminderRuntime';
 import { useTheme } from '@/hooks/useTheme';
 import { lazyRoute } from '@/lib/lazyRoute';
 import { setupPWA } from '@/pwa/register';
+import { openNewTaskFromHash } from '@/pwa/newTaskShortcut';
 import { runLegacyMigration, type MigrationResult } from '@/db/migrations/legacyTasks';
 import {
   runNotificationGateMigration,
@@ -152,6 +153,8 @@ export default function App({ onBootEffects }: AppProps = {}) {
       reportBootFailure('Sample data could not be loaded.', error);
     });
     onBootEffectsRef.current?.({ legacy, notificationGate, storagePersistence });
+    // Backup for direct <App/> mounts (tests); main.tsx consumes it pre-render.
+    openNewTaskFromHash();
     try {
       setupPWA();
     } catch (error) {
