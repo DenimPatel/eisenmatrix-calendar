@@ -65,6 +65,16 @@ async function waitForSettingApplied(host: HTMLElement, weekStartsOn: 0 | 1): Pr
   throw new Error(`calendar did not apply weekStartsOn=${weekStartsOn}`);
 }
 
+async function waitForText(host: HTMLElement, text: string): Promise<void> {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    if (host.textContent?.includes(text)) return;
+  }
+  throw new Error(`calendar never rendered "${text}"`);
+}
+
 async function unmount({ host, root }: Mounted): Promise<void> {
   await act(async () => {
     root.unmount();
@@ -95,6 +105,67 @@ function firstDayKey(host: HTMLElement): string {
   return add!.getAttribute('aria-label')!.replace('Add item on ', '');
 }
 
+describe('CalendarView midnight rollover (#131)', () => {
+  const highlightedKey = (host: HTMLElement) =>
+    Array.from(host.querySelectorAll<HTMLElement>('button[aria-label^="Select "]'))
+      .find((el) => el.querySelector('span')?.className.includes('bg-accent'))
+      ?.getAttribute('aria-label')
+      ?.replace('Select ', '') ?? null;
+  const crossMidnight = async () => {
+    vi.setSystemTime(new Date('2026-07-22T00:01:00'));
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  };
+  it.each([
+    { name: 'follows today in Day mode', over: {}, heading: 'Wednesday, Jul 22, 2026' },
+    {
+      name: 'keeps a pinned historical Day anchor',
+      over: { calendarMode: 'day', calendarAnchor: '2026-07-10' },
+      heading: 'Monday, Jul 20, 2026',
+    },
+  ])('$name across midnight', async ({ over, heading }) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-07-21T23:59:00'));
+    let m: Mounted | undefined;
+    try {
+      await settingsRepo.set('app', { ...DEFAULT_SETTINGS, weekStartsOn: 1, ...over });
+      const host = document.createElement('div');
+      document.body.appendChild(host);
+      const root = createRoot(host);
+      m = { host, root };
+      await act(async () => {
+        root.render(
+          <DndContext>
+            <CalendarView />
+          </DndContext>,
+        );
+      });
+      if (over.calendarAnchor) {
+        await waitForText(host, 'Tuesday, Jul 21, 2026');
+        await act(async () =>
+          Array.from(host.querySelectorAll('button'))
+            .find((el) => el.getAttribute('aria-label') === 'Previous')!
+            .click(),
+        );
+        expect(host.textContent).toContain('Monday, Jul 20, 2026');
+      } else {
+        await waitForSettingApplied(host, 1);
+        expect(highlightedKey(host)).toBe('2026-07-21');
+        await switchMode(host, 'day');
+        await waitForText(host, 'Tuesday, Jul 21, 2026');
+      }
+      await crossMidnight();
+      await waitForText(host, heading);
+      if (!over.calendarAnchor) {
+        await switchMode(host, 'month');
+        expect(highlightedKey(host)).toBe('2026-07-22');
+        expect(firstDayKey(host)).toBe('2026-06-29');
+      }
+    } finally {
+      if (m) await unmount(m);
+      vi.useRealTimers();
+    }
+  });
+});
 describe('CalendarView weekStartsOn', () => {
   it('renders a Sunday-first month grid when weekStartsOn is 0', async () => {
     const mounted = await mountCalendar(0);

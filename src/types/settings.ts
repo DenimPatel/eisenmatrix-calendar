@@ -1,5 +1,13 @@
 export type ThemePreference = 'system' | 'light' | 'dark';
 
+import type { Filters } from '@/store/useUiStore';
+
+export interface SavedFilterView {
+  id: string;
+  name: string;
+  filters: Filters;
+}
+
 /** Root font-size scaling: normal (100%), large (112.5%), xl (125%). */
 export type TextSizePreference = 'normal' | 'large' | 'xl';
 
@@ -56,6 +64,7 @@ export interface AppSettings {
   onboardingDismissedAt: number | null;
   /** Last-opened items for the command palette, newest first, max 5. Absent in legacy installs. */
   paletteRecents?: PaletteRecent[];
+  savedFilters?: SavedFilterView[];
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -76,6 +85,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   backupNudgeDismissedAt: null,
   onboardingDismissedAt: null,
   paletteRecents: [],
+  savedFilters: [],
 };
 
 export interface SettingsKey {

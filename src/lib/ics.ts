@@ -1,5 +1,6 @@
 import type { Item, RecurrenceRule, Reminder } from '@/types';
 import { addDays, hasTimeComponent, parseLocalDate } from './date';
+import { isPlainObject } from './itemValidation';
 
 const DAY_CODES = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
 
@@ -133,7 +134,37 @@ function reminderToAlarm(reminder: Reminder, itemTitle: string, itemStart: strin
   ];
 }
 
-export function itemsToICS(items: Item[]): string {
+/**
+ * Reminders usable for export. A malformed or legacy row may lack `reminders`
+ * entirely or carry a non-array / primitive / non-object entry; mirror the
+ * import coercion (`itemValidation.asReminders`) loosely here: a non-array
+ * value yields no alarms, and non-object entries are skipped while object
+ * entries are passed through to `reminderToAlarm`, which ignores entries
+ * without a usable trigger. Valid items are unchanged.
+ */
+function exportReminders(item: Item): Reminder[] {
+  if (!Array.isArray(item.reminders)) return [];
+  return item.reminders.filter((entry) => isPlainObject(entry)) as Reminder[];
+}
+
+/** True when the item cannot produce a valid VEVENT and is skipped (not thrown). */
+function isSkippedInExport(item: Item): boolean {
+  // Notes/shopping never become events (retained legacy skip). dueAt-only
+  // items are counted as skipped too: a VEVENT needs DTSTART, and this
+  // exporter anchors on `start` (dueAt is not substituted) — documented
+  // choice per #69 criterion 2, covered by tests below.
+  if (item.kind === 'note' || item.kind === 'shopping') return true;
+  if (typeof item.start !== 'string' || !item.start) return true;
+  return !parseLocalDate(item.start);
+}
+
+/**
+ * Export items to an ICS string, plus how many were skipped (notes/shopping,
+ * and items without a usable `start` — including dueAt-only items). Valid
+ * items produce byte-identical output to the legacy `itemsToICS`; malformed
+ * `reminders` never throw. `itemsToICS` remains the string-only wrapper.
+ */
+export function itemsToICSWithSkipped(items: Item[]): { ics: string; skipped: number } {
   const lines: string[] = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
@@ -141,11 +172,14 @@ export function itemsToICS(items: Item[]): string {
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
   ];
+  let skipped = 0;
 
   for (const item of items) {
-    if (!item.start || item.kind === 'note' || item.kind === 'shopping') continue;
-    const start = parseLocalDate(item.start);
-    if (!start) continue;
+    if (isSkippedInExport(item)) {
+      skipped += 1;
+      continue;
+    }
+    const start = parseLocalDate(item.start)!;
     const timed = !item.allDay && hasTimeComponent(item.start);
 
     lines.push('BEGIN:VEVENT');
@@ -172,12 +206,16 @@ export function itemsToICS(items: Item[]): string {
       }
     }
     if (item.recurrence) lines.push(`RRULE:${recurrenceToRRule(item.recurrence, !timed)}`);
-    for (const reminder of item.reminders) {
-      lines.push(...reminderToAlarm(reminder, item.title, item.start));
+    for (const reminder of exportReminders(item)) {
+      lines.push(...reminderToAlarm(reminder, item.title, item.start as string));
     }
     lines.push('END:VEVENT');
   }
 
   lines.push('END:VCALENDAR');
-  return lines.flatMap(foldLine).join('\r\n');
+  return { ics: lines.flatMap(foldLine).join('\r\n'), skipped };
+}
+
+export function itemsToICS(items: Item[]): string {
+  return itemsToICSWithSkipped(items).ics;
 }

@@ -1,9 +1,99 @@
 import { addDays, dateKeyOf, formatISODate, parseLocalDate } from '@/lib/date';
+import { newId } from '@/lib/id';
 import type { Filters } from '@/store/useUiStore';
-import type { Item, Priority } from '@/types';
+import type { Item, ItemKind, ItemStatus, Priority, SavedFilterView } from '@/types';
+import { ITEM_KINDS, ITEM_STATUSES } from '@/types';
 import { expandOccurrences } from './recurrence';
 
 export type DatePreset = 'overdue' | 'today' | 'week' | 'nodate';
+
+const KINDS: ReadonlySet<string> = new Set(ITEM_KINDS);
+const STATUSES: ReadonlySet<string> = new Set(ITEM_STATUSES);
+const PRIORITIES: ReadonlySet<string> = new Set(['high', 'low'] satisfies Priority[]);
+const DATE_PRESETS: ReadonlySet<string> = new Set(['overdue', 'today', 'week', 'nodate']);
+
+export function cloneFilters(filters: Filters): Filters {
+  return {
+    ...filters,
+    kinds: [...filters.kinds],
+    statuses: [...filters.statuses],
+    priorities: [...filters.priorities],
+    tags: [...filters.tags],
+  };
+}
+
+function stringSubset(value: unknown, allowed: ReadonlySet<string>): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const entry of value) {
+    if (typeof entry === 'string' && allowed.has(entry) && !out.includes(entry)) out.push(entry);
+  }
+  return out;
+}
+
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const entry of value) {
+    if (typeof entry === 'string' && entry !== '' && !out.includes(entry)) out.push(entry);
+  }
+  return out;
+}
+
+export function normalizeFilters(value: unknown): Filters {
+  const raw: Record<string, unknown> =
+    value !== null && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
+  const datePreset =
+    typeof raw.datePreset === 'string' && DATE_PRESETS.has(raw.datePreset)
+      ? (raw.datePreset as Filters['datePreset'])
+      : null;
+  return {
+    search: typeof raw.search === 'string' ? raw.search : '',
+    kinds: stringSubset(raw.kinds, KINDS) as ItemKind[],
+    statuses: stringSubset(raw.statuses, STATUSES) as ItemStatus[],
+    priorities: stringSubset(raw.priorities, PRIORITIES) as Priority[],
+    listId: typeof raw.listId === 'string' && raw.listId !== '' ? raw.listId : null,
+    tags: stringList(raw.tags),
+    datePreset,
+  };
+}
+
+export function normalizeSavedFilters(value: unknown): SavedFilterView[] {
+  if (!Array.isArray(value)) return [];
+  const out: SavedFilterView[] = [];
+  const seenIds = new Set<string>();
+  const seenNames = new Set<string>();
+  for (const entry of value) {
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const raw = entry as Record<string, unknown>;
+    const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+    const id = typeof raw.id === 'string' && raw.id !== '' ? raw.id : '';
+    if (!name || !id || seenIds.has(id) || seenNames.has(name)) continue;
+    seenIds.add(id);
+    seenNames.add(name);
+    out.push({ id, name, filters: normalizeFilters(raw.filters) });
+  }
+  return out;
+}
+
+export function upsertSavedFilter(
+  views: SavedFilterView[],
+  name: string,
+  filters: Filters,
+): SavedFilterView[] {
+  const trimmed = name.trim();
+  if (!trimmed) return views;
+  const copy = cloneFilters(filters);
+  const index = views.findIndex((view) => view.name === trimmed);
+  if (index >= 0) {
+    const next = views.slice();
+    next[index] = { ...views[index], filters: copy };
+    return next;
+  }
+  return [...views, { id: newId(), name: trimmed, filters: copy }];
+}
 
 export const DEFAULT_FILTERS: Filters = {
   search: '',

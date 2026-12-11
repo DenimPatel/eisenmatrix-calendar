@@ -94,6 +94,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Bundle size budget
+        run: npm run size
+
   e2e:
     name: E2E (Playwright)
     needs: [build]

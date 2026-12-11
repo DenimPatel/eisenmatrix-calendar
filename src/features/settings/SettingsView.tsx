@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { useItems, useLists, useSetting } from '@/hooks/useData';
 import { useUiStore } from '@/store/useUiStore';
-import { backupRepo, itemRepo, listRepo, resetRepo, settingsRepo } from '@/db/repository';
+import { backupRepo, dataRepo, itemRepo, listRepo, resetRepo, settingsRepo } from '@/db/repository';
 import { Button } from '@/components/ui/Button';
 import { Dialog, ConfirmDialog } from '@/components/ui/Dialog';
 import { Field, Select, Toggle } from '@/components/ui/Form';
@@ -30,7 +30,7 @@ import {
   type ImportStrategy,
 } from '@/lib/backup';
 import { csvToItems, itemsToCSV } from '@/lib/csv';
-import { itemsToICS } from '@/lib/ics';
+import { itemsToICSWithSkipped } from '@/lib/ics';
 import { normalizeItem } from '@/domain/itemFactory';
 import { buildSampleItems, loadSampleData } from '@/lib/sampleData';
 import {
@@ -48,6 +48,7 @@ import {
   type ThemePreference,
 } from '@/types';
 import { traceFailure } from '@/lib/failureTrace';
+import { notifyQuotaExceeded, QUOTA_MESSAGE } from '@/lib/quota';
 import {
   DEFAULT_STORAGE_PERSISTENCE_STATE,
   STORAGE_PERSISTENCE_KEY,
@@ -153,6 +154,20 @@ export function SettingsView() {
   // the three export handlers are the single feature-layer choke point.
   const recordExport = () => void persist({ lastExportAt: Date.now() });
 
+  // Storage-full action reaches the Data section's export controls (#49).
+  const settingsDataRef = useRef<HTMLElement>(null);
+  const gotoDataSection = () => {
+    if (settingsDataRef.current) {
+      settingsDataRef.current.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+      settingsDataRef.current.focus?.({ preventScroll: true });
+    } else if (typeof window !== 'undefined') {
+      window.location.hash = '#/settings';
+    }
+  };
+  /** True when the error was quota (toast already raised, action attached). */
+  const notifyQuota = (error: unknown): boolean =>
+    notifyQuotaExceeded(error, { label: 'Export backup', onAction: gotoDataSection });
+
   const exportJSON = () => {
     const payload = buildBackup(items, lists);
     downloadFile(
@@ -170,12 +185,15 @@ export function SettingsView() {
   };
 
   const exportICS = () => {
-    downloadFile(
-      timestampedName('eisenmatrix-calendar', 'ics'),
-      itemsToICS(items),
-      'text/calendar',
-    );
+    const { ics, skipped } = itemsToICSWithSkipped(items);
+    downloadFile(timestampedName('eisenmatrix-calendar', 'ics'), ics, 'text/calendar');
     recordExport();
+    if (skipped > 0) {
+      pushToast({
+        message: `Calendar exported — ${skipped} item${skipped === 1 ? '' : 's'} skipped (no valid start date)`,
+        tone: 'error',
+      });
+    }
   };
 
   const refreshSnapshots = async () => {
@@ -185,7 +203,13 @@ export function SettingsView() {
   };
 
   const createSnapshot = async () => {
-    await backupRepo.add('manual', JSON.stringify(buildBackup(items, lists)));
+    try {
+      await backupRepo.add('manual', JSON.stringify(buildBackup(items, lists)));
+    } catch (error) {
+      if (!notifyQuota(error))
+        pushToast({ message: `Snapshot failed: ${describeError(error)}`, tone: 'error' });
+      return;
+    }
     await backupRepo.prune(5);
     await refreshSnapshots();
     pushToast({ message: 'Snapshot saved on this device', tone: 'success' });
@@ -204,10 +228,10 @@ export function SettingsView() {
       const parsed = parseBackup(restoreTarget.payload);
       if (parsed.invalid > 0) throw new Error(`Snapshot has ${parsed.invalid} invalid item(s)`);
       await backupRepo.add('pre-restore', JSON.stringify(buildBackup(items, lists)));
-      await listRepo.replaceAll(parsed.lists);
-      await itemRepo.replaceAll(parsed.items.map(normalizeItem));
+      await dataRepo.replaceBoth(parsed.items.map(normalizeItem), parsed.lists);
     } catch (error) {
-      pushToast({ message: `Restore failed: ${describeError(error)}`, tone: 'error' });
+      if (!notifyQuota(error))
+        pushToast({ message: `Restore failed: ${describeError(error)}`, tone: 'error' });
       return;
     }
     setRestoreTarget(null);
@@ -220,12 +244,24 @@ export function SettingsView() {
     try {
       await backupRepo.remove(deleteTarget.id);
     } catch (error) {
-      pushToast({ message: `Delete failed: ${describeError(error)}`, tone: 'error' });
+      if (!notifyQuota(error))
+        pushToast({ message: `Delete failed: ${describeError(error)}`, tone: 'error' });
       return;
     }
     setDeleteTarget(null);
     await refreshSnapshots();
     pushToast({ message: 'Snapshot deleted', tone: 'success' });
+  };
+
+  const rollbackSnapshot = async (snapshotPayload: string): Promise<boolean> => {
+    try {
+      const restored = parseBackup(snapshotPayload);
+      await dataRepo.replaceBoth(restored.items.map(normalizeItem), restored.lists);
+      return true;
+    } catch (rollbackError) {
+      traceFailure('Import rollback failed; pre-import snapshot kept.', rollbackError);
+      return false;
+    }
   };
 
   const planFor = (s: ImportStrategy) => {
@@ -281,11 +317,14 @@ export function SettingsView() {
   const confirmImport = async () => {
     if (!pendingImport) return;
     const pending = pendingImport;
+    let snapshotPayload: string | null = null;
+    let rolledBack = false;
     try {
       const planned = planFor(strategy);
       if (!planned) return;
       const { listMerge, plan } = planned;
-      await backupRepo.add('pre-import', JSON.stringify(buildBackup(items, lists)));
+      snapshotPayload = JSON.stringify(buildBackup(items, lists));
+      await backupRepo.add('pre-import', snapshotPayload);
       await backupRepo.prune(5);
       if (listMerge?.toPut.length) await listRepo.createMany(listMerge.toPut);
       await itemRepo.createMany(plan.merge.toPut);
@@ -316,7 +355,28 @@ export function SettingsView() {
         tone: 'success',
       });
     } catch (error) {
-      pushToast({ message: `Import failed: ${describeError(error)}`, tone: 'error' });
+      // Failed confirm can leave lists written but no items (or vice versa);
+      // restore the pre-import snapshot in one transaction (#49). The snapshot
+      // row stays — if rollback is refused it remains the last known-good copy.
+      if (snapshotPayload !== null) {
+        rolledBack = await rollbackSnapshot(snapshotPayload);
+      }
+      const quotaNotified = notifyQuota(error);
+      if (rolledBack) {
+        if (quotaNotified) {
+          setImportReport(`${QUOTA_MESSAGE} Import rolled back — your previous data is unchanged.`);
+        } else {
+          pushToast({ message: `Import failed: ${describeError(error)}`, tone: 'error' });
+          traceFailure('Import rolled back; previous data unchanged.', error);
+        }
+      } else if (snapshotPayload !== null) {
+        pushToast({
+          message: `Import failed and could not be rolled back: ${describeError(error)}. Your pre-import snapshot is still in Settings → Data.`,
+          tone: 'error',
+        });
+      } else if (!quotaNotified) {
+        pushToast({ message: `Import failed: ${describeError(error)}`, tone: 'error' });
+      }
     }
   };
 
@@ -341,6 +401,7 @@ export function SettingsView() {
           );
       }
       pushToast({ message: `Migration failed: ${describeError(error)}`, tone: 'error' });
+      notifyQuota(error);
     }
   };
 
@@ -348,7 +409,8 @@ export function SettingsView() {
     try {
       await resetRepo.clearUserData();
     } catch (error) {
-      pushToast({ message: `Reset failed: ${describeError(error)}`, tone: 'error' });
+      if (!notifyQuota(error))
+        pushToast({ message: `Reset failed: ${describeError(error)}`, tone: 'error' });
       return;
     }
     setConfirmReset(false);
@@ -361,7 +423,8 @@ export function SettingsView() {
       setConfirmSample(false);
       pushToast({ message: `Loaded ${count} sample items`, tone: 'success' });
     } catch (error) {
-      pushToast({ message: `Sample data failed: ${describeError(error)}`, tone: 'error' });
+      if (!notifyQuota(error))
+        pushToast({ message: `Sample data failed: ${describeError(error)}`, tone: 'error' });
     }
   };
 
@@ -591,7 +654,7 @@ export function SettingsView() {
 
       <RemindersCentre />
 
-      <section className="card space-y-3 p-4">
+      <section ref={settingsDataRef} tabIndex={-1} className="card scroll-mt-4 space-y-3 p-4">
         <h2 className="text-sm font-semibold text-fg">Data</h2>
         <p className="text-xs text-muted">
           {items.length} items · {lists.length} lists · {backupCount} local snapshots · backup
@@ -748,7 +811,7 @@ export function SettingsView() {
       <Dialog
         open={!!importReport}
         onClose={() => setImportReport(null)}
-        title="Import complete"
+        title={importReport?.startsWith(QUOTA_MESSAGE) ? 'Import rolled back' : 'Import complete'}
         initialFocusRef={importDoneRef}
         footer={
           <div className="flex justify-end">

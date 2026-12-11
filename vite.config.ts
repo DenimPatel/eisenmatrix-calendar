@@ -2,6 +2,7 @@ import path from 'path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import { MANIFEST_ICONS, MANIFEST_SCREENSHOTS, MANIFEST_SHORTCUTS } from './src/pwa/manifestMeta';
 
 export default defineConfig({
   base: '/eisenmatrix-calendar/',
@@ -26,41 +27,15 @@ export default defineConfig({
         display: 'standalone',
         start_url: '/eisenmatrix-calendar/',
         scope: '/eisenmatrix-calendar/',
-        icons: [
-          {
-            src: 'pwa-192.svg',
-            sizes: '192x192',
-            type: 'image/svg+xml',
-            purpose: 'any',
-          },
-          {
-            src: 'pwa-512.svg',
-            sizes: '512x512',
-            type: 'image/svg+xml',
-            purpose: 'any',
-          },
-          {
-            src: 'pwa-192.png',
-            sizes: '192x192',
-            type: 'image/png',
-            purpose: 'any',
-          },
-          {
-            src: 'pwa-512.png',
-            sizes: '512x512',
-            type: 'image/png',
-            purpose: 'any',
-          },
-          {
-            src: 'maskable.svg',
-            sizes: '512x512',
-            type: 'image/svg+xml',
-            purpose: 'maskable',
-          },
-        ],
+        icons: MANIFEST_ICONS,
+        screenshots: MANIFEST_SCREENSHOTS,
+        shortcuts: MANIFEST_SHORTCUTS,
       },
       injectManifest: {
         globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2}'],
+        // Screenshots are fetched on demand by the install UI; precaching them
+        // would bloat every first install for UI the browser only shows rarely.
+        globIgnores: ['**/screenshots/**'],
       },
     }),
   ],

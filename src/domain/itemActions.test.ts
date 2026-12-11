@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '@/db/schema';
 import { itemRepo, reminderLogRepo, type ItemPatch } from '@/db/repository';
 import { UNDO_TOAST_DURATION_MS, useUiStore } from '@/store/useUiStore';
@@ -10,6 +10,7 @@ import {
   archiveItems,
   cloneItem,
   completeItems,
+  createItemPersisted,
   createItemsPersisted,
   deleteItem,
   deleteItems,
@@ -34,6 +35,7 @@ import { expandOccurrences, resolveOccurrenceStatus } from './recurrence';
 import { upcomingReminders } from './reminders';
 import { habitStreak } from './stats';
 import { dateKeyOf, formatISODate, parseLocalDate } from '@/lib/date';
+import { QUOTA_MESSAGE, resetQuotaNotifications } from '@/lib/quota';
 import { addDays } from 'date-fns';
 import {
   MAX_HISTORY,
@@ -164,6 +166,11 @@ beforeEach(async () => {
   await db.items.clear();
   useUiStore.getState().clearUndo();
   useUiStore.setState({ toasts: [] });
+  resetQuotaNotifications();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 afterAll(async () => {
@@ -2017,5 +2024,67 @@ describe('cloneItem (#183)', () => {
     const noteClone = await cloneItem(note, { includeDescendants: false });
     expect((noteClone as Extract<Item, { kind: 'note' }>).data.pinned).toBe(true);
     expect(await itemRepo.children(noteClone.id)).toHaveLength(0);
+  });
+});
+
+describe('quota failures (#49)', () => {
+  function quotaError() {
+    return new DOMException('storage full', 'QuotaExceededError');
+  }
+
+  it('create: quota toast, no undo entry, item absent on re-read, error rethrown', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(itemRepo, 'create').mockRejectedValue(quotaError());
+    const item = createItem({ kind: 'task', title: 'Quota task' });
+
+    await expect(createItemPersisted(item)).rejects.toMatchObject({
+      name: 'QuotaExceededError',
+    });
+
+    expect(useUiStore.getState().undoStack).toEqual([]);
+    const toasts = useUiStore.getState().toasts;
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]).toMatchObject({ message: QUOTA_MESSAGE, tone: 'error' });
+    expect(await itemRepo.get(item.id)).toBeUndefined();
+  });
+
+  it('update: quota toast, no undo entry, stored row unchanged', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const item = createItem({ kind: 'task', title: 'Stored' });
+    await itemRepo.create(item);
+    const before = (await itemRepo.get(item.id))!;
+    vi.spyOn(itemRepo, 'updateAtomic').mockRejectedValue(quotaError());
+
+    await expect(patchItem(item.id, { title: 'Renamed' })).rejects.toMatchObject({
+      name: 'QuotaExceededError',
+    });
+
+    expect(useUiStore.getState().undoStack).toEqual([]);
+    expect(useUiStore.getState().toasts.map((t) => t.message)).toContain(QUOTA_MESSAGE);
+    expect(await itemRepo.get(item.id)).toEqual(before);
+  });
+
+  it('delete: quota toast, no undo entry, item still stored', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await itemRepo.create(task('qd', 'Keep me'));
+    const stored = (await itemRepo.get('qd'))!;
+    vi.spyOn(itemRepo, 'removeWithChildren').mockRejectedValue(quotaError());
+
+    await expect(deleteItem(stored)).rejects.toMatchObject({ name: 'QuotaExceededError' });
+
+    expect(useUiStore.getState().undoStack).toEqual([]);
+    expect(useUiStore.getState().toasts.map((t) => t.message)).toContain(QUOTA_MESSAGE);
+    expect(await itemRepo.get('qd')).toEqual(stored);
+  });
+
+  it('non-quota failures keep existing behaviour: rethrow, no quota toast, no undo', async () => {
+    vi.spyOn(itemRepo, 'create').mockRejectedValue(new Error('boom'));
+    const item = createItem({ kind: 'task', title: 'Boom task' });
+
+    await expect(createItemPersisted(item)).rejects.toThrow('boom');
+
+    expect(useUiStore.getState().undoStack).toEqual([]);
+    expect(useUiStore.getState().toasts).toEqual([]);
+    expect(await itemRepo.get(item.id)).toBeUndefined();
   });
 });

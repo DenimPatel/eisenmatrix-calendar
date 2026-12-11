@@ -15,9 +15,10 @@ import {
 } from '@/db/repository';
 import { createItem } from '@/domain/itemFactory';
 import { useUiStore } from '@/store/useUiStore';
-import { DEFAULT_SETTINGS, type AppSettings } from '@/types';
+import { DEFAULT_SETTINGS, type AppSettings, type List } from '@/types';
 import { LEGACY_MIGRATION_KEY, LEGACY_MIGRATION_VERSION } from '@/db/migrations/legacyTasks';
-import { MAX_IMPORT_BYTES, MAX_IMPORT_ITEMS, buildBackup } from '@/lib/backup';
+import { MAX_IMPORT_BYTES, MAX_IMPORT_ITEMS, buildBackup, parseBackup } from '@/lib/backup';
+import { QUOTA_MESSAGE, resetQuotaNotifications } from '@/lib/quota';
 import { formatDisplayDate, formatISODateTime } from '@/lib/date';
 
 declare global {
@@ -166,6 +167,7 @@ function tones(): string[] {
 
 beforeEach(async () => {
   await db.items.clear();
+  resetQuotaNotifications();
   downloads.files.length = 0;
   picked.file = new File([VALID_CSV], 'items.csv', { type: 'text/csv' });
   picked.readCalls = 0;
@@ -1409,5 +1411,141 @@ describe('SettingsView import preview', () => {
     const payload = JSON.parse(snap.payload) as { items: { title: string }[] };
     expect(payload.items.map((i) => i.title)).toEqual(['Existing']);
     await unmount(m);
+  });
+});
+
+describe('SettingsView quota import rollback (#49)', () => {
+  const LIST_ID = 'quota-list';
+  const TS = 1_700_000_000_000;
+
+  function quotaError(): DOMException {
+    const error = new DOMException('The quota has been exceeded', 'QuotaExceededError');
+    Object.defineProperty(error, 'code', { value: 22 });
+    return error;
+  }
+
+  function mkList(id: string, name: string, kind: List['kind'], order: number, ts: number): List {
+    return {
+      id,
+      name,
+      kind,
+      color: 'accent',
+      icon: 'list',
+      order,
+      archivedAt: null,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+  }
+
+  function seedIncoming() {
+    const incomingList = mkList('quota-incoming-list', 'Incoming list', 'shopping', 1, TS + 1000);
+    const incomingItem = {
+      ...createItem({ kind: 'task', title: 'Imported item', listId: incomingList.id }),
+      id: 'quota-incoming',
+    };
+    picked.file = new File(['backup.json'], 'backup.json', { type: 'application/json' });
+    picked.readText = JSON.stringify({
+      app: 'eisenmatrix',
+      version: 2,
+      items: [incomingItem],
+      lists: [incomingList],
+    });
+  }
+
+  async function seedFixture() {
+    await db.lists.clear();
+    await db.items.clear();
+    await listRepo.create(mkList(LIST_ID, 'Quota fixture', 'project', 0, TS));
+    const item = {
+      ...createItem({ kind: 'task', title: 'Pre-existing item', listId: LIST_ID }),
+      id: 'quota-existing',
+    };
+    await itemRepo.create(item);
+    return { items: await itemRepo.all(), lists: await listRepo.all() };
+  }
+
+  it('rolls back items and lists when the item write hits quota mid-import', async () => {
+    const fixture = await seedFixture();
+    seedIncoming();
+    vi.spyOn(itemRepo, 'createMany').mockRejectedValue(quotaError());
+    const mounted = await mountSettings();
+    await drain();
+    await clickImportJSON(mounted.host);
+
+    await vi.waitFor(() => expect(messages()).toContain(QUOTA_MESSAGE));
+    await vi.waitFor(() => expect(mounted.host.textContent).toContain('Import rolled back'));
+    await drain();
+
+    expect(messages()).not.toContain('Backup imported');
+    expect(mounted.host.textContent).toContain(
+      'Import rolled back — your previous data is unchanged.',
+    );
+    const toasts = useUiStore.getState().toasts;
+    expect(toasts.find((t) => t.message === QUOTA_MESSAGE)).toMatchObject({
+      tone: 'error',
+      actionLabel: 'Export backup',
+    });
+    expect({ items: await itemRepo.all(), lists: await listRepo.all() }).toEqual(fixture);
+    const snap = (await backupRepo.all()).find((r) => r.reason === 'pre-import');
+    expect(snap).toBeDefined();
+    expect(parseBackup(snap!.payload).items.map((i) => i.id)).toEqual(['quota-existing']);
+    await unmount(mounted);
+  });
+
+  it('keeps the pre-import snapshot restorable when the rollback write itself is refused', async () => {
+    await seedFixture();
+    seedIncoming();
+    const quota = quotaError();
+    vi.spyOn(itemRepo, 'createMany').mockRejectedValue(quota);
+    for (const m of ['warn', 'error'] as const) vi.spyOn(console, m).mockImplementation(() => {});
+    const mounted = await mountSettings();
+    await drain();
+    vi.spyOn((await import('@/db/repository')).dataRepo, 'replaceBoth').mockRejectedValue(quota);
+    await clickImportJSON(mounted.host);
+    await vi.waitFor(() => expect(messages()).toContain(QUOTA_MESSAGE));
+    await vi.waitFor(() =>
+      expect(messages().some((m) => m.includes('could not be rolled back'))).toBe(true),
+    );
+    await drain();
+    expect(messages()).not.toContain('Backup imported');
+    const snap = (await backupRepo.all()).find((r) => r.reason === 'pre-import');
+    expect(snap).toBeDefined();
+    expect(parseBackup(snap!.payload).items.map((i) => i.id)).toEqual(['quota-existing']);
+    expect((await itemRepo.all()).map((i) => i.id)).not.toContain('quota-incoming');
+    expect((await listRepo.all()).map((l) => l.id).sort()).toEqual([
+      'quota-incoming-list',
+      LIST_ID,
+    ]);
+    await unmount(mounted);
+  });
+
+  it('quota toast Export action scrolls and focuses the settings Data section', async () => {
+    const mounted = await mountSettings();
+    await drain();
+    const section = [...mounted.host.querySelectorAll('section')].find((el) =>
+      el.textContent?.includes('Export JSON'),
+    );
+    expect(section).toBeDefined();
+    const scroll = vi.fn();
+    (section as HTMLElement & { scrollIntoView?: unknown }).scrollIntoView = scroll;
+    const focus = vi.spyOn(section as HTMLElement, 'focus');
+    vi.spyOn(backupRepo, 'add').mockRejectedValue(quotaError());
+    const saveBtn = [...mounted.host.querySelectorAll('button')].find(
+      (el) => el.textContent?.trim() === 'Save snapshot',
+    );
+    expect(saveBtn).toBeDefined();
+    await act(async () => {
+      saveBtn!.click();
+    });
+    await vi.waitFor(() => expect(messages()).toContain(QUOTA_MESSAGE));
+    const toast = useUiStore.getState().toasts.find((t) => t.message === QUOTA_MESSAGE);
+    expect(toast).toMatchObject({ tone: 'error', actionLabel: 'Export backup' });
+    await act(async () => {
+      await toast!.onAction!();
+    });
+    expect(scroll).toHaveBeenCalledWith({ block: 'start', behavior: 'smooth' });
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    await unmount(mounted);
   });
 });

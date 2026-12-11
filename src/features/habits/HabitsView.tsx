@@ -18,9 +18,10 @@ import {
   endOfDay,
   formatDisplayDate,
   formatISODate,
+  parseLocalDate,
   startOfWeek,
-  todayKey,
 } from '@/lib/date';
+import { useTodayKey } from '@/hooks/useTodayKey';
 import { cn } from '@/lib/cn';
 import { streakUnit, weekdayFullLabels, weekdayLabels } from '@/lib/labels';
 import { DEFAULT_SETTINGS } from '@/types/settings';
@@ -69,14 +70,16 @@ export function HabitsView() {
     () => items.filter((i): i is HabitItem => i.kind === 'habit' && !i.archivedAt),
     [items],
   );
-  const today = todayKey();
-  const backfillFrom = formatISODate(addDays(new Date(), -7));
+  // #131: live local today.
+  const today = useTodayKey();
+  const todayDate = useMemo(() => parseLocalDate(today) ?? new Date(), [today]);
+  const backfillFrom = formatISODate(addDays(todayDate, -7));
 
   const windowStart = useMemo(
-    () => addDays(startOfWeek(new Date(), weekStartsOn), -(WEEKS - 1) * 7),
-    [weekStartsOn],
+    () => addDays(startOfWeek(todayDate, weekStartsOn), -(WEEKS - 1) * 7),
+    [todayDate, weekStartsOn],
   );
-  const windowEnd = useMemo(() => endOfDay(new Date()), []);
+  const windowEnd = useMemo(() => endOfDay(todayDate), [todayDate]);
 
   const days = useMemo(() => {
     const out: Date[] = [];
@@ -117,11 +120,11 @@ export function HabitsView() {
           scheduled: new Set(occurrences.map((occ) => occ.occKey)),
           rested,
           restedToday: rested.has(today),
-          streak: habitStreak(habit),
+          streak: habitStreak(habit, todayDate),
           scheduledToday: occurrences.some((occ) => occ.occKey === today),
         };
       }),
-    [habits, windowStart, windowEnd, today],
+    [habits, windowStart, windowEnd, today, todayDate],
   );
 
   const dueTodayCount = habitData.filter((row) => row.scheduledToday).length;

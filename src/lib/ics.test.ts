@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { foldLine, itemsToICS, recurrenceToRRule } from './ics';
+import { foldLine, itemsToICS, itemsToICSWithSkipped, recurrenceToRRule } from './ics';
 import { createItem } from '@/domain/itemFactory';
 import { expandOccurrences, splitSeries } from '@/domain/recurrence';
 import type { Item, RecurrenceRule } from '@/types';
@@ -220,6 +220,78 @@ describe('ics', () => {
 
     expect(() => itemsToICS([item])).not.toThrow();
     expect(itemsToICS([item])).toContain('SUMMARY:No data');
+  });
+
+  it('exports an item with no reminders field as a VEVENT with no VALARM', () => {
+    const base = createItem({ kind: 'event', title: 'No reminders', start: '2024-05-01T09:00' });
+    const { reminders: _dropped, ...rest } = base;
+    const item = rest as unknown as Item;
+
+    let ics: string;
+    expect(() => {
+      ics = itemsToICS([item]);
+    }).not.toThrow();
+    expect(ics!).toContain('BEGIN:VCALENDAR');
+    expect(ics!).toContain('BEGIN:VEVENT');
+    expect(ics!).toContain('SUMMARY:No reminders');
+    expect(ics!).not.toContain('VALARM');
+    expect(itemsToICSWithSkipped([item]).skipped).toBe(0);
+  });
+
+  it('does not throw for reminders:null or non-array primitives', () => {
+    const base = createItem({ kind: 'event', title: 'Bad reminders', start: '2024-05-01T09:00' });
+    for (const bad of [null, 'soon', 42, { id: 'r1' }]) {
+      const item = { ...base, reminders: bad } as unknown as Item;
+      expect(() => itemsToICS([item])).not.toThrow();
+      const ics = itemsToICS([item]);
+      expect(ics).toContain('BEGIN:VEVENT');
+      expect(ics).not.toContain('VALARM');
+    }
+  });
+
+  it('skips malformed reminder entries and keeps valid ones identical', () => {
+    const item = createItem({
+      kind: 'event',
+      title: 'Mixed reminders',
+      start: '2024-05-01T09:00',
+      allDay: false,
+    });
+    item.reminders = [
+      null,
+      'junk',
+      42,
+      { id: 'r1', offsetMinutes: -30 },
+      { id: 'r2' },
+    ] as unknown as Item['reminders'];
+
+    const lines = itemsToICS([item]).split('\r\n');
+    expect(lines).toContain('TRIGGER:-PT30M');
+    expect(lines.filter((line) => line === 'BEGIN:VALARM')).toHaveLength(1);
+  });
+
+  it('skips items that cannot produce a valid VEVENT and completes the export', () => {
+    const valid = createItem({ kind: 'event', title: 'Kept', start: '2024-05-01T09:00' });
+    const noStart = createItem({ kind: 'task', title: 'No start' });
+    noStart.dueAt = '2024-05-02';
+    const note = createItem({ kind: 'note', title: 'Note title' });
+
+    const result = itemsToICSWithSkipped([valid, noStart, note]);
+    expect(result.skipped).toBe(2);
+    expect(result.ics).toContain('BEGIN:VEVENT');
+    expect(result.ics).toContain('SUMMARY:Kept');
+    expect(result.ics).not.toContain('No start');
+    expect(result.ics).not.toContain('Note title');
+    expect(itemsToICS([valid, noStart, note])).toBe(result.ics);
+  });
+
+  it('counts dueAt-only items as skipped (documented choice)', () => {
+    const dueOnly = createItem({ kind: 'task', title: 'Due only' });
+    dueOnly.dueAt = '2024-05-02T09:00';
+
+    const result = itemsToICSWithSkipped([dueOnly]);
+    expect(result.skipped).toBe(1);
+    expect(result.ics).not.toContain('BEGIN:VEVENT');
+    expect(result.ics).toContain('BEGIN:VCALENDAR');
   });
 
   const weeklyRule: RecurrenceRule = {

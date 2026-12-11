@@ -195,6 +195,19 @@ export const listRepo = {
   },
 };
 
+/** Replace items+lists in one transaction (#49 restore/rollback). */
+export const dataRepo = {
+  async replaceBoth(items: Item[], lists: List[]): Promise<void> {
+    const db = getDb();
+    await db.transaction('rw', [db.items, db.lists], async () => {
+      await db.items.clear();
+      await db.lists.clear();
+      if (lists.length) await db.lists.bulkPut(lists);
+      if (items.length) await db.items.bulkPut(items);
+    });
+  },
+};
+
 export const settingsRepo = {
   async get<T>(key: string, fallback: T): Promise<T> {
     const row = await getDb().settings.get(key);
