@@ -415,24 +415,143 @@ describe('ics', () => {
     }
   });
 
-  it('keeps overridden occurrences out of EXDATE so Part B can emit RECURRENCE-ID events', () => {
+  const timed = (patch: Partial<RecurrenceRule>, title: string, end?: string): Item => {
     const item = createItem({
       kind: 'event',
-      title: 'Moved meet',
+      title,
       start: '2026-01-05T09:00',
+      end,
       allDay: false,
     });
     item.recurrence = {
       freq: 'weekly',
       interval: 1,
       weekStartsOn: 1,
-      exceptions: ['2026-01-12'],
-      overrides: { '2026-01-19': { start: '2026-01-20T10:00' } },
+      exceptions: [],
+      overrides: {},
+      ...patch,
     };
+    return item;
+  };
+
+  it('keeps overridden occurrences out of EXDATE and emits a RECURRENCE-ID event (Part B)', () => {
+    const item = timed(
+      { exceptions: ['2026-01-12'], overrides: { '2026-01-19': { start: '2026-01-20T10:00' } } },
+      'Moved meet',
+    );
     const ics = itemsToICS([item]);
     expect(ics).toContain('EXDATE:20260112T090000');
-    expect(ics).not.toContain('20260119');
+    expect(ics).not.toContain('EXDATE:20260119T090000');
+    expect(ics).toContain('RECURRENCE-ID:20260119T090000');
+    expect(ics).toContain('DTSTART:20260120T100000');
+  });
+
+  it('emits a same-UID RECURRENCE-ID VEVENT for a moved occurrence, master first', () => {
+    const item = timed(
+      { overrides: { '2026-01-12': { start: '2026-01-13T11:00', end: '2026-01-13T12:30' } } },
+      'Planning',
+      '2026-01-05T10:00',
+    );
+    const events = itemsToICS([item]).split('BEGIN:VEVENT').slice(1);
+    expect(events).toHaveLength(2);
+    const [master, override] = events;
+    expect(master).toContain('DTSTART:20260105T090000');
+    expect(master).not.toContain('RECURRENCE-ID');
+    expect(override).toContain(`UID:${item.id}@eisenmatrix`);
+    expect(override).toContain('RECURRENCE-ID:20260112T090000');
+    expect(override).toContain('DTSTART:20260113T110000');
+    expect(override).toContain('DTEND:20260113T123000');
+    expect(override).not.toContain('RRULE');
+  });
+
+  it('emits DATE RECURRENCE-ID / DTSTART for a moved all-day occurrence', () => {
+    const item = createItem({
+      kind: 'event',
+      title: 'Retreat',
+      start: '2026-01-05',
+      end: '2026-01-06',
+      allDay: true,
+    });
+    item.recurrence = {
+      freq: 'weekly',
+      interval: 1,
+      weekStartsOn: 1,
+      exceptions: [],
+      overrides: { '2026-01-12': { start: '2026-01-13' } },
+    };
+    const ics = itemsToICS([item]);
+    expect(ics).toContain('RECURRENCE-ID;VALUE=DATE:20260112');
+    expect(ics).toContain('DTSTART;VALUE=DATE:20260113');
+    // Engine all-day end is the start day itself, so no exclusive DTEND is emitted.
+    expect(ics.split('BEGIN:VEVENT').slice(1)[1]).not.toContain('DTEND');
+  });
+
+  it('lets an exception win over an override on the same key (EXDATE only)', () => {
+    const item = timed(
+      { exceptions: ['2026-01-12'], overrides: { '2026-01-12': { start: '2026-01-13T10:00' } } },
+      'Won',
+    );
+    const ics = itemsToICS([item]);
+    expect(ics).toContain('EXDATE:20260112T090000');
     expect(ics).not.toContain('RECURRENCE-ID');
+    expect(
+      expandOccurrences(item, new Date(2026, 0, 1), new Date(2026, 0, 31)).map((o) => o.occKey),
+    ).not.toContain('2026-01-12');
+  });
+
+  it('emits STATUS:CANCELLED for a cancelled override and none for a status-only override', () => {
+    const cancelled = timed({ overrides: { '2026-01-12': { status: 'cancelled' } } }, 'Dropped');
+    const cancelledIcs = itemsToICS([cancelled]);
+    expect(cancelledIcs).toContain('RECURRENCE-ID:20260112T090000');
+    expect(cancelledIcs).toContain('STATUS:CANCELLED');
+    expect(cancelledIcs).toContain('DTSTART:20260112T090000');
+    const doneIcs = itemsToICS([
+      timed({ overrides: { '2026-01-12': { status: 'done' } } }, 'Kept'),
+    ]);
+    expect(doneIcs).not.toContain('RECURRENCE-ID');
+    expect(doneIcs).not.toContain('STATUS:CANCELLED');
+  });
+
+  it('sorts override VEVENTs by RECURRENCE-ID and carries their title/notes', () => {
+    const item = timed(
+      {
+        overrides: {
+          '2026-01-26': { title: 'Late sync' },
+          '2026-01-12': { start: '2026-01-13T10:00', notes: 'Moved room' },
+        },
+      },
+      'Weekly sync',
+    );
+    const ics = itemsToICS([item]);
+    expect([...ics.matchAll(/RECURRENCE-ID:(\S+)/g)].map((m) => m[1])).toEqual([
+      '20260112T090000',
+      '20260126T090000',
+    ]);
+    expect(ics).toContain('SUMMARY:Late sync');
+    expect(ics).toContain('DESCRIPTION:Moved room');
+    expect(ics.split('BEGIN:VEVENT')).toHaveLength(4);
+  });
+
+  it('composes yearly BYMONTH+BYMONTHDAY with a RECURRENCE-ID override (#135)', () => {
+    const item = createItem({ kind: 'task', title: 'Leap', start: '2024-02-29', allDay: true });
+    item.recurrence = {
+      freq: 'yearly',
+      interval: 1,
+      weekStartsOn: 1,
+      byMonth: [2],
+      byMonthDay: [29],
+      exceptions: ['2028-02-29'],
+      overrides: { '2025-02-28': { start: '2025-03-01' } },
+    };
+    const lines = itemsToICS([item]).split('\r\n');
+    expect(lines).toContain('RRULE:FREQ=YEARLY;INTERVAL=1;BYMONTH=2;BYMONTHDAY=29');
+    expect(lines).toContain('EXDATE;VALUE=DATE:20280229');
+    expect(lines).toContain('RECURRENCE-ID;VALUE=DATE:20250228');
+    expect(lines).toContain('DTSTART;VALUE=DATE:20250301');
+  });
+
+  it('emits no RECURRENCE-ID when overrides are empty (byte-identical to Part A)', () => {
+    expect(itemsToICS([timed({}, 'Plain weekly')])).not.toContain('RECURRENCE-ID');
   });
 
   it('composes yearly BYMONTH+BYMONTHDAY with EXDATE', () => {

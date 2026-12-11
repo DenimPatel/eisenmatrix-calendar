@@ -318,6 +318,23 @@ function deriveOccurrenceEnd(item: Item, startStr: string, allDay: boolean): str
   );
 }
 
+/** Original occurrence start for an occKey: the series time-of-day on that day. */
+export function occurrenceStartForKey(item: Item, occKey: string): string {
+  const day = parseLocalDate(occKey);
+  if (!day) return occKey;
+  const start = parseLocalDate(item.start);
+  if (!start || item.allDay || !hasTimeComponent(item.start)) return formatISODate(day);
+  return formatISODateTime(
+    new Date(
+      day.getFullYear(),
+      day.getMonth(),
+      day.getDate(),
+      start.getHours(),
+      start.getMinutes(),
+    ),
+  );
+}
+
 function occurrenceEnd(
   item: Item,
   startStr: string,
