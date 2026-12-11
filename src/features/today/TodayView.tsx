@@ -5,14 +5,13 @@ import {
   endOfDay,
   formatDisplayDate,
   formatISODate,
-  startOfDay,
-  todayKey,
 } from '@/lib/date';
 import { useItems, useLists, useSetting } from '@/hooks/useData';
 import { settingsRepo } from '@/db/repository';
 import { loadSampleData } from '@/lib/sampleData';
 import { DEFAULT_SETTINGS, type AppSettings } from '@/types';
 import { useOccurrences } from '@/hooks/useOccurrences';
+import { useTodayKey } from '@/hooks/useTodayKey';
 import { useUiStore } from '@/store/useUiStore';
 import { ItemCard } from '@/features/item/ItemCard';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -174,8 +173,10 @@ export function TodayView() {
   const [showCompleted, setShowCompleted] = useState(false);
   const [showNotTodayHabits, setShowNotTodayHabits] = useState(false);
 
-  const now = new Date();
-  const todayStart = startOfDay(now);
+  // #131: live local today key.
+  const keyDay = useTodayKey();
+  const now = parseLocalDate(keyDay) ?? new Date();
+  const todayStart = now;
   const todayEnd = endOfDay(now);
 
   const todays = useOccurrences(items, todayStart, todayEnd);
@@ -218,12 +219,12 @@ export function TodayView() {
 
   const habitRows = habits.map((habit) => ({
     habit,
-    streak: habitStreak(habit),
+    streak: habitStreak(habit, now),
     doneToday:
       todays.filter((o) => o.item.id === habit.id && o.status === 'done').length >=
       Math.max(1, habit.data.target.count),
     scheduledToday: todays.some((o) => o.item.id === habit.id),
-    restedToday: habit.recurrence?.exceptions.includes(todayKey()) ?? false,
+    restedToday: habit.recurrence?.exceptions.includes(keyDay) ?? false,
   }));
   const dueHabits = habitRows.filter((row) => row.scheduledToday || row.restedToday);
   const notTodayHabits = habitRows.filter((row) => !row.scheduledToday && !row.restedToday);
@@ -313,7 +314,7 @@ export function TodayView() {
           <Button
             variant="primary"
             size="sm"
-            onClick={() => openEditor(createItem({ kind: 'task', start: todayKey() }))}
+            onClick={() => openEditor(createItem({ kind: 'task', start: keyDay }))}
           >
             <Plus size={14} /> New task
           </Button>
@@ -339,7 +340,7 @@ export function TodayView() {
               variant="primary"
               size="lg"
               className="flex-1"
-              onClick={() => openEditor(createItem({ kind: 'task', start: todayKey() }))}
+              onClick={() => openEditor(createItem({ kind: 'task', start: keyDay }))}
             >
               <Plus size={16} /> Create first task
             </Button>
@@ -515,7 +516,7 @@ export function TodayView() {
                     <Button
                       variant="primary"
                       size="sm"
-                      onClick={() => openEditor(createItem({ kind: 'task', start: todayKey() }))}
+                      onClick={() => openEditor(createItem({ kind: 'task', start: keyDay }))}
                     >
                       <Plus size={14} /> New task
                     </Button>

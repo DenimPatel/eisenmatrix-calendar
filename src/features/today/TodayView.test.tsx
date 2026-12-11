@@ -189,6 +189,41 @@ describe('TodayView habit completion', () => {
   });
 });
 
+describe('TodayView midnight rollover (#131)', () => {
+  it('flips header, agenda and habits at local midnight without remount', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-07-21T23:59:00'));
+      const journal = habit('Journal', 'done');
+      await db.items.bulkPut([
+        createItem({ kind: 'task', title: 'Tuesday task', start: '2026-07-21' }),
+        createItem({ kind: 'task', title: 'Wednesday task', start: '2026-07-22' }),
+        journal,
+      ]);
+      const mounted = await mount(<TodayView />);
+      try {
+        await waitForText(mounted.host, 'Tuesday, July 21, 2026');
+        expect(mounted.host.textContent).toContain('Tuesday task');
+        expect(mounted.host.textContent).toContain('1 day streak');
+        vi.setSystemTime(new Date('2026-07-22T00:01:00'));
+        await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+        await waitForText(mounted.host, 'Wednesday, July 22, 2026');
+        expect(mounted.host.textContent).toContain('Wednesday task');
+        expect(mounted.host.textContent).toContain('Overdue');
+        const toggle = mounted.host.querySelector<HTMLButtonElement>(
+          `button[aria-label="Complete ${journal.title} for today"]`,
+        );
+        expect(toggle).not.toBeNull();
+        expect(toggle!.disabled).toBe(false);
+      } finally {
+        await mounted.unmount();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('TodayView habit off-schedule toggle and streak labels', () => {
   function habitWithFreq(title: string, freq: Frequency | null): Item {
     const base = createItem({ kind: 'habit', title: `${title} ${++habitSeq}`, start: todayKey() });

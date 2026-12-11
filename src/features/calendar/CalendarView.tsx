@@ -12,16 +12,15 @@ import {
   formatDisplayDate,
   formatISODate,
   isSameMonth,
-  isToday,
   parseLocalDate,
   startOfMonth,
   startOfWeek,
   startOfYear,
   formatTime,
-  todayKey,
 } from '@/lib/date';
 import { useItems, useSetting } from '@/hooks/useData';
 import { useOccurrences } from '@/hooks/useOccurrences';
+import { useTodayKey } from '@/hooks/useTodayKey';
 import { useUiStore } from '@/store/useUiStore';
 import { Droppable } from '@/features/shell/Droppable';
 import { ItemCard } from '@/features/item/ItemCard';
@@ -66,6 +65,21 @@ export function CalendarView() {
   const [mode, setMode] = useState<CalendarMode>(DEFAULT_SETTINGS.calendarMode);
   const appliedAnchor = useRef<string | null>(null);
   const currentDateRef = useRef(currentDate);
+
+  // #131: Day-mode today anchor follows; pinned anchors stay.
+  const todayKeyLive = useTodayKey();
+  const prevTodayRef = useRef(todayKeyLive);
+  useEffect(() => {
+    const prevToday = prevTodayRef.current;
+    if (todayKeyLive === prevToday) return;
+    prevTodayRef.current = todayKeyLive;
+    if (mode !== 'day') return;
+    if (formatISODate(currentDateRef.current) !== prevToday) return;
+    const next = parseLocalDate(todayKeyLive);
+    if (!next) return;
+    currentDateRef.current = next;
+    setCurrentDate(next);
+  }, [todayKeyLive, mode]);
 
   // Restore the persisted mode/anchor once per stored anchor. Day mode keeps
   // today's initial date instead of applying a stale anchor on remount.
@@ -128,13 +142,12 @@ export function CalendarView() {
   // matchesFilters uses the passed occKey); #159 hide-completed composes on top.
   // Store kinds: empty = all kinds; a non-empty set allows only those kinds.
   const visibleOccurrences = useMemo(() => {
-    const today = todayKey();
     return occurrences.filter(
       (occ) =>
-        matchesFilters(occ.item, filters, occ.occKey, today) &&
+        matchesFilters(occ.item, filters, occ.occKey, todayKeyLive) &&
         !(hideCompleted && (occ.status === 'done' || occ.status === 'cancelled')),
     );
-  }, [occurrences, filters, hideCompleted]);
+  }, [occurrences, filters, hideCompleted, todayKeyLive]);
 
   // Decision (#180): toggle counts preserve #159 semantics — occurrences after
   // hide-completed only, kind-agnostic (and preset/kind/status-agnostic), so a
@@ -407,7 +420,7 @@ export function CalendarView() {
                       <span
                         className={cn(
                           'flex h-6 w-6 items-center justify-center rounded-full text-xs font-medium',
-                          isToday(day) ? 'bg-accent text-accent-fg' : 'text-muted',
+                          key === todayKeyLive ? 'bg-accent text-accent-fg' : 'text-muted',
                         )}
                       >
                         {day.getDate()}

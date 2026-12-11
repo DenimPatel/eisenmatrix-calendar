@@ -32,6 +32,9 @@ interface Mounted {
 async function mountHabits(weekStartsOn: 0 | 1 | null): Promise<Mounted> {
   const title = `Stretch ${++habitSeq}`;
   await itemRepo.create(createItem({ kind: 'habit', title, start: todayKey() }));
+  return mountHabitsAt(title, weekStartsOn);
+}
+async function mountHabitsAt(title: string, weekStartsOn: 0 | 1 | null = 1): Promise<Mounted> {
   if (weekStartsOn === null) {
     await settingsRepo.remove('app');
   } else {
@@ -194,6 +197,45 @@ describe('HabitsView mark today', () => {
     const after = await waitForMarkToday(mounted.host, 'Undo today');
     expect(after.getAttribute('aria-pressed')).toBe('true');
     await unmount(mounted);
+  });
+});
+
+describe('HabitsView midnight rollover (#131)', () => {
+  it('rolls the today toggle, streak and backfill window to the new day without remount', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-07-21T23:59:00'));
+      const title = `Stretch ${++habitSeq}`;
+      await itemRepo.create({
+        ...createItem({ kind: 'habit', title, start: '2026-07-20' }),
+        occurrences: {
+          '2026-07-20': { status: 'done', completedAt: Date.parse('2026-07-20T09:00:00') },
+          '2026-07-21': { status: 'done', completedAt: Date.parse('2026-07-21T09:00:00') },
+        },
+      });
+      const m = await mountHabitsAt(title);
+      try {
+        const before = await waitForMarkToday(m.host, 'Undo today');
+        expect(m.host.textContent).toContain('2 day streak');
+        expect(before.getAttribute('aria-pressed')).toBe('true');
+        vi.setSystemTime(new Date('2026-07-22T00:01:00'));
+        await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+        const after = await waitForMarkToday(m.host, 'Complete today');
+        expect(after.disabled).toBe(false);
+        expect(after.getAttribute('aria-pressed')).toBe('false');
+        expect(m.host.textContent).toContain('2 day streak');
+        const grid = await waitForHeatmap(m.host, title);
+        const actionable = Array.from(grid.children).filter((el) => el.tagName === 'BUTTON');
+        expect(actionable.length).toBeGreaterThan(0);
+        const keys = actionable.map((el) => (el.getAttribute('title') ?? '').split(':')[0]);
+        expect(keys[0]).toBe('2026-07-20');
+        expect(keys.at(-1)).toBe('2026-07-22');
+      } finally {
+        await unmount(m);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
