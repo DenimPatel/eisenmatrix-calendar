@@ -7,7 +7,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { Badge } from '@/components/ui/Badge';
 import { createItem } from '@/domain/itemFactory';
 import { expandOccurrences } from '@/domain/recurrence';
-import { habitStreak } from '@/domain/stats';
+import { habitPeriodProgress, habitStreak } from '@/domain/stats';
 import {
   restHabitOccurrences,
   toggleHabitOccurrence,
@@ -98,9 +98,8 @@ export function HabitsView() {
         const occurrences = expandOccurrences(habit, windowStart, windowEnd);
         const doneByDay = new Map<string, number>();
         for (const occ of occurrences) {
-          if (occ.status === 'done') {
-            doneByDay.set(occ.occKey, (doneByDay.get(occ.occKey) ?? 0) + 1);
-          }
+          const c = occ.count ?? 0;
+          if (c > 0) doneByDay.set(occ.occKey, (doneByDay.get(occ.occKey) ?? 0) + c);
         }
         const excepted = new Set(habit.recurrence?.exceptions ?? []);
         const rested = new Set(
@@ -122,17 +121,14 @@ export function HabitsView() {
           restedToday: rested.has(today),
           streak: habitStreak(habit, todayDate),
           scheduledToday: occurrences.some((occ) => occ.occKey === today),
+          period: habitPeriodProgress(habit, todayDate, occurrences),
         };
       }),
     [habits, windowStart, windowEnd, today, todayDate],
   );
 
   const dueTodayCount = habitData.filter((row) => row.scheduledToday).length;
-  const doneDueToday = habitData.filter(
-    (row) =>
-      row.scheduledToday &&
-      (row.doneByDay.get(today) ?? 0) >= Math.max(1, row.habit.data.target.count),
-  ).length;
+  const doneDueToday = habitData.filter((row) => row.scheduledToday && row.period.done).length;
 
   const markToday = async (habit: Item) => {
     await toggleHabitOccurrence(habit);
@@ -178,9 +174,24 @@ export function HabitsView() {
       ) : (
         <div className="space-y-4">
           {habitData.map((row) => {
-            const { habit, doneByDay, scheduled, rested, restedToday, streak, scheduledToday } =
-              row;
-            const doneToday = (doneByDay.get(today) ?? 0) >= Math.max(1, habit.data.target.count);
+            const {
+              habit,
+              doneByDay,
+              scheduled,
+              rested,
+              restedToday,
+              streak,
+              scheduledToday,
+              period,
+            } = row;
+            const isCount = period.target > 1;
+            const doneToday = period.done;
+            const periodCount = period.count;
+            const tapLabel = isCount
+              ? doneToday
+                ? `Reset ${periodCount}/${period.target}: ${habit.title || 'habit'}`
+                : `${habit.title || 'habit'}, ${periodCount} of ${period.target} done ${habit.data.target.per === 'day' ? 'today' : `this ${habit.data.target.per}`}, tap to increment`
+              : undefined;
             return (
               <div key={habit.id} className="card p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -199,14 +210,16 @@ export function HabitsView() {
                       )}
                       aria-label={
                         scheduledToday
-                          ? doneToday
-                            ? 'Undo today'
-                            : 'Complete today'
+                          ? isCount
+                            ? tapLabel
+                            : doneToday
+                              ? 'Undo today'
+                              : 'Complete today'
                           : `Not scheduled today: ${habit.title || 'habit'}`
                       }
                       aria-pressed={doneToday}
                     >
-                      {doneToday ? '✓' : '○'}
+                      {doneToday ? '✓' : isCount ? `${periodCount}` : '○'}
                     </button>
                     <div>
                       <button
@@ -219,6 +232,7 @@ export function HabitsView() {
                       <div className="text-xs text-muted">
                         {habit.data.target.count}× per {habit.data.target.per}
                         {habit.data.unit ? ` · ${habit.data.unit}` : ''}
+                        {isCount ? ` · ${periodCount}/${period.target}` : ''}
                         {restedToday
                           ? ' · Rested today'
                           : !scheduledToday
@@ -231,7 +245,9 @@ export function HabitsView() {
                     <Button
                       variant="ghost"
                       size="sm"
-                      disabled={!scheduledToday || doneToday}
+                      disabled={
+                        !scheduledToday || (isCount ? periodCount >= period.target : doneToday)
+                      }
                       aria-label={
                         restedToday
                           ? `Rested today: ${habit.title || 'habit'}`
@@ -285,7 +301,32 @@ export function HabitsView() {
                             <div
                               key={key}
                               title={`${key}: ${count}`}
-                              className={cn('h-3.5 w-3.5 rounded-sm', intensityClass(count))}
+                              className={cn(
+                                'h-3.5 w-3.5 rounded-sm',
+                                intensityClass(count),
+                                isCount &&
+                                  count > 0 &&
+                                  count < period.target &&
+                                  'opacity-60 ring-1 ring-emerald-700',
+                              )}
+                            />
+                          );
+                        }
+                        if (isCount) {
+                          const partial = count > 0 && count < period.target;
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              title={`${key}: ${count}/${period.target}`}
+                              aria-label={`${habit.title || 'habit'}, ${key}: ${count} of ${period.target} done, tap to increment`}
+                              aria-pressed={count >= period.target}
+                              onClick={() => void toggleHabitOccurrenceOn(habit, key)}
+                              className={cn(
+                                'h-3.5 w-3.5 rounded-sm focus:outline-none focus:ring-1 focus:ring-accent',
+                                intensityClass(count),
+                                partial && 'opacity-60 ring-1 ring-emerald-700',
+                              )}
                             />
                           );
                         }

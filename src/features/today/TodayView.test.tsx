@@ -1158,3 +1158,48 @@ describe('WeeklyReview', () => {
     await unmount();
   });
 });
+
+describe('TodayView count habits (#70 Part B)', () => {
+  const countHabit = (title: string, count = 2, todayStatus?: 'doing') => {
+    const key = todayKey();
+    const base = createItem({ kind: 'habit', title, start: key });
+    (base.data as { target: { count: number; per: 'day' | 'week' | 'month' } }).target = {
+      count: 3,
+      per: 'day',
+    };
+    return {
+      ...base,
+      occurrences: todayStatus ? { [key]: { status: todayStatus, completedAt: null, count } } : {},
+    };
+  };
+  const tapUntil = async (host: HTMLElement, label: string) => {
+    for (let i = 0; i < 200; i++) {
+      await act(async () => new Promise((r) => setTimeout(r, 5)));
+      const b = host.querySelector<HTMLButtonElement>(`button[aria-label^="${label}"]`);
+      if (b) return b;
+    }
+    throw new Error(`never became ${label}`);
+  };
+
+  it('shows 2/3 in Today, taps to done then resets on tap-at-target (no 1/3 chrome on boolean)', async () => {
+    const weekly = createItem({ kind: 'habit', title: `Yoga ${++habitSeq}`, start: todayKey() });
+    (weekly.data as { target: { count: number; per: 'day' | 'week' | 'month' } }).target = {
+      count: 3,
+      per: 'week',
+    };
+    await db.items.bulkPut([countHabit(`Water ${++habitSeq}`, 2, 'doing'), weekly]);
+    const mounted = await mount(<TodayView />);
+    await waitForText(mounted.host, '2/3');
+    expect(mounted.host.textContent).toContain('2/3');
+    const btn = await tapUntil(mounted.host, `Water`);
+    expect(btn.getAttribute('aria-label')).toContain('2 of 3 done today');
+    expect(btn.getAttribute('aria-label')).toContain('tap to increment');
+    await act(async () => btn.click());
+    const doneBtn = await tapUntil(mounted.host, 'Reset 3/3');
+    expect(doneBtn.getAttribute('aria-pressed')).toBe('true');
+    await act(async () => doneBtn.click());
+    expect((await tapUntil(mounted.host, 'Water')).getAttribute('aria-label')).toContain('0 of 3');
+    expect(mounted.host.textContent).not.toContain('0/1');
+    await mounted.unmount();
+  });
+});

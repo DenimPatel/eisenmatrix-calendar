@@ -27,6 +27,7 @@ import {
 } from '@/domain/itemActions';
 import {
   goalProgress,
+  habitPeriodProgress,
   habitStreak,
   weeklyReviewStats,
   recentChanges,
@@ -219,15 +220,17 @@ export function TodayView() {
   const completedToday = agenda.filter((o) => o.status === 'done').length;
   const todayProgress = agenda.length ? Math.round((completedToday / agenda.length) * 100) : 0;
 
-  const habitRows = habits.map((habit) => ({
-    habit,
-    streak: habitStreak(habit, now),
-    doneToday:
-      todays.filter((o) => o.item.id === habit.id && o.status === 'done').length >=
-      Math.max(1, habit.data.target.count),
-    scheduledToday: todays.some((o) => o.item.id === habit.id),
-    restedToday: habit.recurrence?.exceptions.includes(keyDay) ?? false,
-  }));
+  const habitRows = habits.map((habit) => {
+    const period = habitPeriodProgress(habit, now);
+    return {
+      habit,
+      streak: habitStreak(habit, now),
+      doneToday: period.done,
+      period,
+      scheduledToday: todays.some((o) => o.item.id === habit.id),
+      restedToday: habit.recurrence?.exceptions.includes(keyDay) ?? false,
+    };
+  });
   const dueHabits = habitRows.filter((row) => row.scheduledToday || row.restedToday);
   const notTodayHabits = habitRows.filter((row) => !row.scheduledToday && !row.restedToday);
   const dueTodayCount = dueHabits.filter((row) => row.scheduledToday).length;
@@ -246,8 +249,22 @@ export function TodayView() {
     doneToday,
     scheduledToday,
     restedToday,
+    period,
   }: (typeof habitRows)[number]) => {
     const habitName = habit.title || 'habit';
+    const isCount = period.target > 1;
+    const ringValue = isCount && !restedToday ? (period.count / period.target) * 100 : null;
+    const aria = restedToday
+      ? `Rested today: ${habitName}`
+      : !scheduledToday
+        ? `Not scheduled today: ${habitName}`
+        : isCount
+          ? doneToday
+            ? `Reset ${period.count}/${period.target}: ${habitName}`
+            : `${habitName}, ${period.count} of ${period.target} done ${habit.data.target.per === 'day' ? 'today' : `this ${habit.data.target.per}`}, tap to increment`
+          : doneToday
+            ? `Undo ${habitName} for today`
+            : `Complete ${habitName} for today`;
     return (
       <div key={habit.id} className="flex items-center gap-3">
         <button
@@ -260,26 +277,24 @@ export function TodayView() {
             !doneToday && 'hover:bg-elevated',
             !scheduledToday && 'cursor-not-allowed opacity-50',
           )}
-          aria-label={
-            restedToday
-              ? `Rested today: ${habitName}`
-              : !scheduledToday
-                ? `Not scheduled today: ${habitName}`
-                : doneToday
-                  ? `Undo ${habitName} for today`
-                  : `Complete ${habitName} for today`
-          }
+          aria-label={aria}
           aria-pressed={doneToday}
         >
           <ProgressRing
-            value={doneToday ? 100 : 0}
+            value={ringValue ?? (doneToday ? 100 : 0)}
             size={40}
             strokeWidth={4}
             tone={doneToday ? 'success' : 'accent'}
             decorative
             label={
               <span className="text-[10px] font-bold">
-                {restedToday ? '–' : doneToday ? '✓' : '0'}
+                {restedToday
+                  ? '–'
+                  : doneToday
+                    ? '✓'
+                    : isCount
+                      ? `${period.count}/${period.target}`
+                      : '0'}
               </span>
             }
           />
@@ -288,6 +303,7 @@ export function TodayView() {
           <div className="truncate text-sm font-medium text-fg">{habit.title}</div>
           <div className="text-xs text-muted">
             {streak.current} {streakUnit(habit.recurrence?.freq)} streak · best {streak.best}
+            {isCount ? ` · ${period.count}/${period.target}` : ''}
             {restedToday ? ' · Rested today' : !scheduledToday ? ' · Not scheduled today' : ''}
           </div>
         </div>

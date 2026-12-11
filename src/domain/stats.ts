@@ -2,6 +2,7 @@ import {
   addDays,
   addMonths,
   dateKeyOf,
+  endOfDay,
   formatISODate,
   parseLocalDate,
   startOfDay,
@@ -58,6 +59,32 @@ export interface StreakResult {
   current: number;
   best: number;
   lastAt: string | null;
+}
+
+/**
+ * Current-period progress for a habit target (#70 Part B): the same period
+ * buckets `habitStreak` completes, summed over occurrences visible in them.
+ * Day target: today's count. Week/month: occurrences earlier in this period
+ * plus today's tap. Pure on the item; views don't re-derive buckets.
+ */
+export function habitPeriodProgress(
+  item: Item,
+  today: Date,
+  occurrences?: Occurrence[],
+): { count: number; target: number; done: boolean } {
+  if (item.kind !== 'habit') return { count: 0, target: 1, done: false };
+  const target = Math.max(1, Math.floor(Number(item.data?.target?.count) || 1));
+  const per = item.data?.target?.per ?? 'day';
+  const weekStartsOn = item.recurrence?.weekStartsOn ?? 1;
+  const from = periodStart(today, per, weekStartsOn);
+  const occs = occurrences ?? expandOccurrences(item, from, endOfDay(today));
+  const count = occs.reduce(
+    (sum, o) =>
+      sum +
+      (o.occKey >= formatISODate(from) && o.occKey <= formatISODate(today) ? (o.count ?? 0) : 0),
+    0,
+  );
+  return { count, target, done: count >= target };
 }
 
 /** Compute habit streaks from stored occurrence state. */
