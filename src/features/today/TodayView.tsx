@@ -179,7 +179,10 @@ export function TodayView() {
   const todayEnd = endOfDay(now);
 
   const todays = useOccurrences(items, todayStart, todayEnd);
-  const overdue = useOccurrences(items, addDays(todayStart, -45), addDays(todayStart, -1)).filter(
+  // No lower bound: anything older than yesterday is overdue, however old.
+  // The OVERDUE_LIMIT collapse below handles volume; a silent cutoff would
+  // hide exactly the most-neglected items from this section (#71).
+  const overdue = useOccurrences(items, new Date(0), addDays(todayStart, -1)).filter(
     (occ) => occ.status !== 'done' && occ.status !== 'cancelled' && occ.item.kind !== 'habit',
   );
   const weekAhead = useOccurrences(items, todayStart, addDays(todayEnd, 7));
