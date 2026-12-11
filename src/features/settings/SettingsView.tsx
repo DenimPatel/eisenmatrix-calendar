@@ -30,7 +30,7 @@ import {
   type ImportStrategy,
 } from '@/lib/backup';
 import { csvToItems, itemsToCSV } from '@/lib/csv';
-import { itemsToICS } from '@/lib/ics';
+import { itemsToICSWithSkipped } from '@/lib/ics';
 import { normalizeItem } from '@/domain/itemFactory';
 import { buildSampleItems, loadSampleData } from '@/lib/sampleData';
 import {
@@ -185,12 +185,15 @@ export function SettingsView() {
   };
 
   const exportICS = () => {
-    downloadFile(
-      timestampedName('eisenmatrix-calendar', 'ics'),
-      itemsToICS(items),
-      'text/calendar',
-    );
+    const { ics, skipped } = itemsToICSWithSkipped(items);
+    downloadFile(timestampedName('eisenmatrix-calendar', 'ics'), ics, 'text/calendar');
     recordExport();
+    if (skipped > 0) {
+      pushToast({
+        message: `Calendar exported — ${skipped} item${skipped === 1 ? '' : 's'} skipped (no valid start date)`,
+        tone: 'error',
+      });
+    }
   };
 
   const refreshSnapshots = async () => {
