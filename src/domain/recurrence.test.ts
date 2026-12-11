@@ -1020,6 +1020,161 @@ describe('weekly window jump equivalence', () => {
   });
 });
 
+/** Monthly/yearly jump equivalence (109-B): from-start oracle, same as the weekly block. Feb 29 yearly clamps to Feb 28 (see split suite below). */
+describe('monthly/yearly window jump equivalence', () => {
+  const map = (item: Item, f: string, t: string, start?: string) => {
+    const rows = expandOccurrences(
+      item,
+      parseLocalDate(start ?? f)!,
+      addDays(parseLocalDate(t)!, start ? 62 : 0),
+    );
+    // Window results include override-moved occurrences whose occKey lies outside [f,t].
+    return (start ? rows.filter((o) => o.occKey >= f && o.occKey <= t) : rows).map((o) => ({
+      occKey: o.occKey,
+      start: o.start,
+      end: o.end,
+    }));
+  };
+  const eq = (item: Item, start: string, f: string, t: string, label: string) =>
+    expect(map(item, f, t), label).toEqual(map(item, f, t, start));
+  const addM = (key: string, months: number, day = 1) => {
+    const d = parseLocalDate(key)!;
+    return formatISODate(new Date(d.getFullYear(), d.getMonth() + months, day));
+  };
+
+  it('matches the from-start walk: monthly intervals × byMonthDay × offsets incl. mid-month', () => {
+    for (const interval of [1, 2, 3]) {
+      for (const byMonthDay of [[31], [-1], [15, 31]] as number[][]) {
+        const item = makeItem('2024-01-31', { freq: 'monthly', interval, byMonthDay });
+        for (const off of [0, 13, 120, 1]) {
+          const f = off === 1 ? '2024-02-15' : addM('2024-01-31', off);
+          eq(item, '2024-01-31', f, addM('2024-01-31', off + 14, 28), `m${interval}/${off}`);
+        }
+      }
+    }
+  });
+
+  it('matches the walk: yearly intervals × byMonth/byMonthDay × offsets, Feb 29 clamping', () => {
+    const yr = (y: number, m: number, d: number) => formatISODate(new Date(y, m, d));
+    for (const interval of [1, 2]) {
+      for (const [start, rule] of [
+        ['2024-02-29', { freq: 'yearly', byMonth: [2], byMonthDay: [29] }],
+        ['2024-01-31', { freq: 'yearly', byMonth: [1, 7], byMonthDay: [-1] }],
+      ] as Array<[string, Partial<RecurrenceRule>]>) {
+        const item = makeItem(start, { ...rule, interval });
+        const y0 = parseLocalDate(start)!.getFullYear();
+        for (const offY of [0, 5, 40]) {
+          const win = [yr(y0 + offY, 0, 1), yr(y0 + offY + 2, 11, 31)] as const;
+          eq(item, start, win[0], win[1], `y${interval}/${start}/${offY}`);
+        }
+        if (start === '2024-02-29' && interval === 1) {
+          expect(map(item, '2025-02-01', '2025-02-28').map((o) => o.occKey)).toContain(
+            '2025-02-28',
+          );
+          expect(map(item, '2025-03-01', '2025-03-31')).toEqual([]);
+        }
+      }
+    }
+  });
+
+  it('keeps count exact (incl. mid-period, count 0) and until exact after the jump', () => {
+    for (const interval of [1, 2, 3]) {
+      for (const count of [0, 1, 3, 10, 60, 100]) {
+        const item = makeItem('2024-01-31', {
+          freq: 'monthly',
+          interval,
+          byMonthDay: [15, 31],
+          count,
+        });
+        eq(item, '2024-01-31', '2034-01-01', '2034-06-30', `mc i${interval} n${count}`);
+        eq(item, '2024-01-31', '2024-10-20', '2025-02-28', `mc-mid i${interval} n${count}`);
+      }
+    }
+    const y29 = { freq: 'yearly', byMonth: [2], byMonthDay: [29] } as Partial<RecurrenceRule>;
+    const mUntil = makeItem('2024-01-31', {
+      freq: 'monthly',
+      interval: 2,
+      byMonthDay: [31],
+      until: '2026-02-28',
+    });
+    eq(mUntil, '2024-01-31', '2026-01-01', '2026-04-30', 'm-until');
+    expect(map(mUntil, '2026-03-01', '2026-12-31')).toEqual([]);
+    const yCount = makeItem('2024-02-29', { ...y29, interval: 2, count: 10 });
+    eq(yCount, '2024-02-29', '2060-01-01', '2065-12-31', 'y-count');
+    eq(yCount, '2024-02-29', '2040-03-01', '2041-12-31', 'y-count-mid');
+    const yUntil = makeItem('2024-02-29', { ...y29, until: '2030-02-28' });
+    eq(yUntil, '2024-02-29', '2029-01-01', '2031-12-31', 'y-until');
+    const preUntil = makeItem('2024-01-31', {
+      freq: 'monthly',
+      byMonthDay: [15, 31],
+      until: '2024-01-15',
+    });
+    eq(preUntil, '2024-01-31', '2024-01-01', '2024-12-31', 'pre-until');
+    // Exceptions in skipped months still consume count slots.
+    const exc = makeItem('2024-01-31', {
+      freq: 'monthly',
+      byMonthDay: [31],
+      count: 6,
+      exceptions: ['2024-04-30'],
+    });
+    eq(exc, '2024-01-31', '2024-06-01', '2024-12-31', 'm-exc');
+    expect(map(exc, '2025-01-01', '2025-12-31')).toEqual([]);
+    const moved = makeItem('2024-01-31', {
+      freq: 'monthly',
+      byMonthDay: [31],
+      overrides: { '2024-02-29': { start: '2034-01-15' } },
+    });
+    expect(map(moved, '2034-01-01', '2034-01-31').map((o) => o.occKey)).toContain('2024-02-29');
+  });
+
+  it('agrees on hasOccurrenceOnOrAfter: until in jump/next period, pre-DTSTART until', () => {
+    const counted = makeItem('2024-01-31', {
+      freq: 'monthly',
+      interval: 2,
+      byMonthDay: [31],
+      count: 5,
+    });
+    expect(hasOccurrenceOnOrAfter(counted, '2024-09-30')).toBe(true); // count 5 lands here (clamped)
+    expect(hasOccurrenceOnOrAfter(counted, '2024-10-01')).toBe(false);
+    const bounded = makeItem('2024-01-31', {
+      freq: 'monthly',
+      byMonthDay: [15, 31],
+      until: '2024-07-15',
+    });
+    expect(hasOccurrenceOnOrAfter(bounded, '2024-07-15')).toBe(true);
+    expect(hasOccurrenceOnOrAfter(bounded, '2024-07-16')).toBe(false);
+    const preStart = makeItem('2024-01-31', {
+      freq: 'monthly',
+      byMonthDay: [15, 31],
+      until: '2024-01-20',
+    });
+    expect(hasOccurrenceOnOrAfter(preStart, '2024-01-01')).toBe(false);
+    const yB = makeItem('2024-02-29', {
+      freq: 'yearly',
+      byMonth: [2],
+      byMonthDay: [29],
+      until: '2028-02-29',
+    });
+    expect(hasOccurrenceOnOrAfter(yB, '2028-02-29')).toBe(true);
+    expect(hasOccurrenceOnOrAfter(yB, '2028-03-01')).toBe(false);
+  });
+  it('expands 40-year-old monthly and yearly series in window time, not series age', () => {
+    const mOld = makeItem('2024-01-31', { freq: 'monthly', byMonthDay: [15, 31] });
+    const yOld = makeItem('2024-02-29', { freq: 'yearly', byMonth: [2], byMonthDay: [29] });
+    expect(map(mOld, '2064-01-01', '2064-01-31').map((o) => o.occKey)).toEqual([
+      '2064-01-15',
+      '2064-01-31',
+    ]);
+    expect(map(yOld, '2064-01-01', '2064-12-31').map((o) => o.occKey)).toEqual(['2064-02-29']);
+    const t0 = performance.now();
+    for (let i = 0; i < 200; i++) {
+      map(mOld, '2064-01-01', '2064-01-31');
+      map(yOld, '2064-01-01', '2064-12-31');
+    }
+    expect((performance.now() - t0) / 200).toBeLessThan(200);
+  });
+});
+
 describe('splitSeries keeps every occurrence on its original date', () => {
   const WIDE = { from: '2000-01-01', to: '2100-01-01' } as const;
 

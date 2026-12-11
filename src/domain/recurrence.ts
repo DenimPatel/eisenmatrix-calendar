@@ -96,6 +96,80 @@ function weeklyJump(
   return { weekStart: jumpWeek, steps, tally };
 }
 
+/** Days in a month by pure arithmetic — the tally path below constructs no Dates. */
+function daysInMonthCalc(y: number, m0: number): number {
+  if (m0 === 1) return y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 29 : 28;
+  return [31, 0, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m0];
+}
+const clampMd = (y: number, m0: number, md: number) =>
+  md === -1 ? daysInMonthCalc(y, m0) : Math.min(md, daysInMonthCalc(y, m0));
+function monthlyMonthDaysOf(rule: RecurrenceRule, s: Date): number[] {
+  return (rule.byMonthDay?.length ? [...rule.byMonthDay] : [s.getDate()])
+    .map((d) => (d === -1 ? -1 : Math.min(31, Math.max(1, d))))
+    .sort((a, b) => (a === -1 ? 32 : a) - (b === -1 ? 32 : b));
+}
+function yearlyMonthsOf(rule: RecurrenceRule, s: Date): number[] {
+  return (rule.byMonth?.length ? [...rule.byMonth] : [s.getMonth() + 1])
+    .map((m) => Math.min(12, Math.max(1, m)))
+    .sort((a, b) => a - b);
+}
+
+/** Monthly jump (109-B), mirror of `weeklyJump`: closed-form O(|byMonthDay|) — clamping never skips a month, so skipped months contribute `steps - 1` per entry; only anchor/jump months are evaluated (anchor candidates before DTSTART don't exist). */
+function monthlyJump(rule: RecurrenceRule, s: Date, t: Date) {
+  const interval = intervalOf(rule);
+  const bi = s.getFullYear() * 12 + s.getMonth();
+  const ti = t.getFullYear() * 12 + t.getMonth();
+  const td = t.getDate();
+  const steps = ti - bi <= 0 ? 0 : Math.ceil((ti - bi) / interval);
+  const ji = bi + steps * interval;
+  const jy = Math.floor(ji / 12);
+  const jm = ji % 12;
+  let tally = 0;
+  for (const md of monthlyMonthDaysOf(rule, s)) {
+    const anchor = clampMd(s.getFullYear(), s.getMonth(), md);
+    if (steps === 0) {
+      if (anchor >= s.getDate() && bi === ti && anchor < td) tally += 1;
+    } else {
+      if (anchor >= s.getDate()) tally += 1;
+      tally += steps - 1;
+      if (ji < ti || (ji === ti && clampMd(jy, jm, md) < td)) tally += 1;
+    }
+  }
+  return { cursor: new Date(jy, jm, 1), steps, tally };
+}
+
+/** Yearly jump (109-B): same closed form per (month, day) pair; Feb 29 clamps to Feb 28 in non-leap years, exactly like the generator. */
+function yearlyJump(rule: RecurrenceRule, s: Date, t: Date) {
+  const interval = intervalOf(rule);
+  const by = s.getFullYear();
+  const bm = s.getMonth();
+  const bd = s.getDate();
+  const ty = t.getFullYear();
+  const tm = t.getMonth();
+  const steps = ty - by <= 0 ? 0 : Math.ceil((ty - by) / interval);
+  const jumpYear = by + steps * interval;
+  const before = (y: number, m0: number, day: number) =>
+    y < ty || (y === ty && (m0 < tm || (m0 === tm && day < t.getDate())));
+  let tally = 0;
+  for (const m of yearlyMonthsOf(rule, s)) {
+    const m0 = m - 1;
+    for (const md of monthlyMonthDaysOf(rule, s)) {
+      const anchor = clampMd(by, m0, md);
+      const geBase = m0 > bm || (m0 === bm && anchor >= bd);
+      if (steps === 0) {
+        if (geBase && before(by, m0, anchor)) tally += 1;
+      } else {
+        if (geBase) tally += 1;
+        tally += steps - 1;
+        if (before(jumpYear, m0, clampMd(jumpYear, m0, md))) tally += 1;
+      }
+    }
+  }
+  return { cursor: new Date(jumpYear, 0, 1), steps, tally };
+}
+const jumpTally = (rule: RecurrenceRule, s: Date, t: Date) =>
+  rule.freq === 'monthly' ? monthlyJump(rule, s, t).tally : yearlyJump(rule, s, t).tally;
+
 /**
  * Lazily yield the canonical (unfiltered) occurrence dates for a rule.
  * Consumers break as soon as they pass their window, so the guard is only a
@@ -138,12 +212,10 @@ function* candidateDates(rule: RecurrenceRule, seriesStart: Date, fromDay?: Date
   }
 
   if (rule.freq === 'monthly') {
-    const monthDays = (
-      rule.byMonthDay && rule.byMonthDay.length ? [...rule.byMonthDay] : [seriesStart.getDate()]
-    )
-      .map((d) => (d === -1 ? -1 : Math.min(31, Math.max(1, d))))
-      .sort((a, b) => (a === -1 ? 32 : a) - (b === -1 ? 32 : b));
-    let cursor = new Date(seriesStart.getFullYear(), seriesStart.getMonth(), 1);
+    const monthDays = monthlyMonthDaysOf(rule, seriesStart);
+    let cursor = fromDay
+      ? monthlyJump(rule, seriesStart, fromDay).cursor
+      : new Date(seriesStart.getFullYear(), seriesStart.getMonth(), 1);
     while (guard++ < MAX_ITERATIONS) {
       const dates: Date[] = [];
       for (const md of monthDays) {
@@ -159,17 +231,11 @@ function* candidateDates(rule: RecurrenceRule, seriesStart: Date, fromDay?: Date
 
   // yearly — only for an explicit `yearly` freq; an unknown value must not fall through here.
   if (rule.freq !== 'yearly') return;
-  const months = (
-    rule.byMonth && rule.byMonth.length ? [...rule.byMonth] : [seriesStart.getMonth() + 1]
-  )
-    .map((m) => Math.min(12, Math.max(1, m)))
-    .sort((a, b) => a - b);
-  const monthDays = (
-    rule.byMonthDay && rule.byMonthDay.length ? [...rule.byMonthDay] : [seriesStart.getDate()]
-  )
-    .map((d) => (d === -1 ? -1 : Math.min(31, Math.max(1, d))))
-    .sort((a, b) => (a === -1 ? 32 : a) - (b === -1 ? 32 : b));
-  let year = seriesStart.getFullYear();
+  const months = yearlyMonthsOf(rule, seriesStart);
+  const monthDays = monthlyMonthDaysOf(rule, seriesStart);
+  let year = fromDay
+    ? yearlyJump(rule, seriesStart, fromDay).cursor.getFullYear()
+    : seriesStart.getFullYear();
   while (guard++ < MAX_ITERATIONS) {
     const dates: Date[] = [];
     for (const m of months) {
@@ -383,6 +449,16 @@ export function expandOccurrences(item: Item, from: Date, to: Date): Occurrence[
     generated = weeklyJump(rule, seriesStart, jump.weekStart).tally;
     if (rule.count !== undefined && generated >= rule.count) return [];
     if (untilDay && startOfDay(jumpFromDay).getTime() > untilDay.getTime()) return [];
+  } else if (rule.freq === 'monthly' || rule.freq === 'yearly') {
+    // Same seeding rule as weekly: tally before the jump period only — the generator
+    // re-yields the jump period, so a before-target tally would double-count it.
+    const start =
+      rule.freq === 'monthly'
+        ? monthlyJump(rule, seriesStart, jumpFromDay).cursor
+        : yearlyJump(rule, seriesStart, jumpFromDay).cursor;
+    generated = jumpTally(rule, seriesStart, start);
+    if (rule.count === 0 || (rule.count !== undefined && generated >= rule.count)) return [];
+    if (untilDay && startOfDay(jumpFromDay).getTime() > untilDay.getTime()) return [];
   }
 
   for (const candidate of candidateDates(rule, seriesStart, jumpFromDay)) {
@@ -492,6 +568,17 @@ function occurrencesBeforeKey(item: Item, rule: RecurrenceRule, fromKey: string)
     return generated;
   }
 
+  // Monthly/yearly: arithmetic tally via the jump; until caps via tally before until+1day.
+  if (rule.freq === 'monthly' || rule.freq === 'yearly') {
+    generated = jumpTally(rule, seriesStart, boundaryDay);
+    if (rule.count !== undefined) generated = Math.min(generated, rule.count);
+    if (untilDay && generated > 0) {
+      const beforeUntilNext = jumpTally(rule, seriesStart, addDays(startOfDay(untilDay), 1));
+      generated = Math.min(generated, beforeUntilNext);
+    }
+    return generated;
+  }
+
   for (const candidate of candidateDates(rule, seriesStart)) {
     const day = startOfDay(candidate);
     if (untilDay && day > untilDay) break;
@@ -554,6 +641,22 @@ export function hasOccurrenceOnOrAfter(item: Item, fromKey: string): boolean {
           if (cand.getTime() < boundaryDay.getTime() || cand.getTime() < base.getTime()) continue;
           return cand.getTime() <= untilDay.getTime();
         }
+      }
+      return false;
+    }
+    return true;
+  }
+
+  if (rule.freq === 'monthly' || rule.freq === 'yearly') {
+    generated = jumpTally(rule, seriesStart, boundaryDay);
+    if (rule.count !== undefined && generated >= rule.count) return false;
+    if (untilDay) {
+      // First candidate at/after the boundary must fall within `until`. The jumped
+      // generator yields chronological candidates from the jump month/year (discarding
+      // pre-DTSTART ones), so skip any still before the boundary — weekly does the same.
+      for (const cand of candidateDates(rule, seriesStart, boundaryDay)) {
+        if (cand.getTime() < boundaryDay.getTime()) continue;
+        return cand.getTime() <= untilDay.getTime();
       }
       return false;
     }
