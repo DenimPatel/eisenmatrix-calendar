@@ -830,6 +830,196 @@ describe('daily window jump equivalence', () => {
   });
 });
 
+/**
+ * Weekly jump equivalence: expanding a late window must equal filtering a
+ * from-series-start expansion down to that window. The oracle (`oracle`) is a
+ * genuinely independent walk: expand from the series start with a wide window
+ * and filter by occKey >= windowStart. Mirrors the daily block above.
+ */
+describe('weekly window jump equivalence', () => {
+  const START = '2024-01-01'; // a Monday
+  const baseDay = parseLocalDate(START)!;
+
+  function keyAt(offsetDays: number): string {
+    return formatISODate(addDays(baseDay, offsetDays));
+  }
+
+  /** Independent oracle: wide from-start expansion filtered to >= windowStart. */
+  function oracle(item: Item, windowStartKey: string, windowEndKey: string) {
+    const from = new Date(`${START}T00:00:00`);
+    const to = addDays(parseLocalDate(windowEndKey)!, 30);
+    return expandOccurrences(item, from, to)
+      .filter((o) => o.occKey >= windowStartKey && o.occKey <= windowEndKey)
+      .map((o) => ({ occKey: o.occKey, start: o.start, end: o.end }));
+  }
+
+  function jumped(item: Item, fromKey: string, toKey: string) {
+    const from = parseLocalDate(fromKey)!;
+    const to = parseLocalDate(toKey)!;
+    return expandOccurrences(item, from, to).map((o) => ({
+      occKey: o.occKey,
+      start: o.start,
+      end: o.end,
+    }));
+  }
+
+  const WEEK_OFFSETS = [0, 7, 7 * 52, 7 * 520, 201]; // incl. a mid-week (Sat) start
+  const INTERVALS = [1, 2, 3];
+  const WEEKDAY_SETS: Array<number[] | undefined> = [undefined, [1], [1, 3, 5], [0, 2, 4, 6]];
+
+  it('matches the from-start walk for intervals × byWeekday × window offsets', () => {
+    let checked = 0;
+    for (const interval of INTERVALS) {
+      for (const byWeekday of WEEKDAY_SETS) {
+        const item = makeItem(START, {
+          freq: 'weekly',
+          interval,
+          ...(byWeekday ? { byWeekday } : {}),
+        });
+        for (const off of WEEK_OFFSETS) {
+          const fromKey = keyAt(off);
+          const toKey = keyAt(off + 28);
+          expect(jumped(item, fromKey, toKey), `i${interval} wd${byWeekday} off${off}`).toEqual(
+            oracle(item, fromKey, toKey),
+          );
+          checked++;
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(20);
+  });
+
+  it('stays in phase for weekStartsOn Sunday as well as Monday', () => {
+    for (const weekStartsOn of [0, 1] as const) {
+      const item = makeItem(START, {
+        freq: 'weekly',
+        interval: 2,
+        byWeekday: [1, 5],
+        weekStartsOn,
+      });
+      const fromKey = keyAt(7 * 30);
+      const toKey = keyAt(7 * 34);
+      expect(jumped(item, fromKey, toKey)).toEqual(oracle(item, fromKey, toKey));
+    }
+  });
+
+  it('anchors the first partial week on the DTSTART weekday (Wed start, Mon/Wed/Fri)', () => {
+    const item = makeItem('2024-01-03', {
+      freq: 'weekly',
+      interval: 1,
+      byWeekday: [1, 3, 5],
+    });
+    // Window starting week 30: only Wed/Fri of that and later weeks appear; the first
+    // week's Monday (2024-01-01) never existed because it precedes DTSTART.
+    const fromKey = keyAt(7 * 29 - 2); // Monday of week 30 (offset 201)
+    const toKey = keyAt(7 * 34);
+    const result = jumped(item, fromKey, toKey);
+    expect(result).toEqual(oracle(item, fromKey, toKey));
+    expect(result.map((o) => o.occKey)).not.toContain('2024-01-01');
+    expect(result.length).toBeGreaterThan(10);
+  });
+
+  it('keeps count exact when it exhausts before the window, and until inside the skip', () => {
+    for (const interval of INTERVALS) {
+      for (const count of [0, 1, 3, 10, 60, 100]) {
+        const item = makeItem(START, { freq: 'weekly', interval, byWeekday: [1, 3], count });
+        const fromKey = keyAt(7 * 52);
+        const toKey = keyAt(7 * 56);
+        expect(jumped(item, fromKey, toKey), `i${interval} n${count}`).toEqual(
+          oracle(item, fromKey, toKey),
+        );
+        // Mid-week start: the count tally must not double-count the jump week.
+        expect(jumped(item, '2024-07-20', '2024-08-10'), `i${interval} n${count}`).toEqual(
+          oracle(item, '2024-07-20', '2024-08-10'),
+        );
+      }
+    }
+    const untilItem = makeItem(START, {
+      freq: 'weekly',
+      interval: 2,
+      byWeekday: [1],
+      until: keyAt(7 * 20),
+    });
+    expect(jumped(untilItem, keyAt(7 * 19), keyAt(7 * 21))).toEqual(
+      oracle(untilItem, keyAt(7 * 19), keyAt(7 * 21)),
+    );
+    expect(jumped(untilItem, keyAt(7 * 21), keyAt(7 * 22))).toEqual([]);
+  });
+
+  it('lets exceptions in skipped weeks consume count slots', () => {
+    const item = makeItem(START, {
+      freq: 'weekly',
+      interval: 1,
+      byWeekday: [1],
+      count: 6,
+      exceptions: [keyAt(7 * 3)], // week-3 Monday is skipped but still consumes a slot
+    });
+    // Occurrences: weeks 0,1,2 emitted; week 3 excepted; weeks 4,5 emitted -> total 5.
+    expect(jumped(item, keyAt(7 * 4), keyAt(7 * 6))).toEqual(
+      oracle(item, keyAt(7 * 4), keyAt(7 * 6)),
+    );
+    expect(jumped(item, keyAt(7 * 6), keyAt(7 * 8))).toEqual([]);
+  });
+
+  it('finds a pre-window weekly candidate moved into the window by an override', () => {
+    const item = makeItem(START, {
+      freq: 'weekly',
+      interval: 1,
+      byWeekday: [3],
+      overrides: { [keyAt(2)]: { start: keyAt(7 * 30) } },
+    });
+    const occ = expandOccurrences(item, addDays(baseDay, 7 * 30), addDays(baseDay, 7 * 30));
+    expect(occ.map((o) => o.occKey)).toContain(keyAt(2));
+  });
+
+  it('agrees with the walk on hasOccurrenceOnOrAfter for weekly bounds', () => {
+    const counted = makeItem(START, { freq: 'weekly', interval: 2, byWeekday: [1], count: 5 });
+    // interval-2 Mondays: offsets 0, 14, 28, 42, 56 — count 5.
+    expect(hasOccurrenceOnOrAfter(counted, keyAt(56))).toBe(true);
+    expect(hasOccurrenceOnOrAfter(counted, keyAt(57))).toBe(false);
+    const bounded = makeItem(START, {
+      freq: 'weekly',
+      interval: 1,
+      byWeekday: [1],
+      until: keyAt(7 * 10),
+    });
+    expect(hasOccurrenceOnOrAfter(bounded, keyAt(7 * 10))).toBe(true);
+    expect(hasOccurrenceOnOrAfter(bounded, keyAt(7 * 10 + 1))).toBe(false);
+    const midWeek = makeItem(START, { freq: 'weekly', interval: 1, byWeekday: [3, 5] });
+    expect(hasOccurrenceOnOrAfter(midWeek, keyAt(7 * 30 + 2))).toBe(true);
+    // Week order + until-before-DTSTART; `interval` defaults to 1 when omitted.
+    const sunFirst = makeItem(START, { freq: 'weekly', byWeekday: [0, 1], until: '2024-07-29' });
+    expect(hasOccurrenceOnOrAfter(sunFirst, '2024-07-29')).toBe(true);
+    const preStart = makeItem('2024-01-03', {
+      freq: 'weekly',
+      byWeekday: [1, 3, 5],
+      until: '2024-01-02',
+    });
+    expect(hasOccurrenceOnOrAfter(preStart, '2024-01-01')).toBe(false);
+  });
+
+  it('expands a 20-year-old weekly series in window time, not series age', () => {
+    const oldItem = makeItem(START, { freq: 'weekly', interval: 1 });
+    const todayItem = makeItem(keyAt(7 * 1040), { freq: 'weekly', interval: 1 });
+    const day = addDays(baseDay, 7 * 1040);
+    const oldResult = expandOccurrences(oldItem, day, addDays(day, 6));
+    const todayResult = expandOccurrences(todayItem, day, addDays(day, 6));
+    expect(oldResult.map((o) => o.occKey)).toEqual(todayResult.map((o) => o.occKey));
+
+    const measure = (item: Item) => {
+      const t0 = performance.now();
+      for (let i = 0; i < 200; i++) expandOccurrences(item, day, addDays(day, 6));
+      return performance.now() - t0;
+    };
+    const oldMs = measure(oldItem);
+    const todayMs = measure(todayItem);
+    // Structural guarantee: the generator starts at the jump week, so cost is O(window).
+    // Generous smoke bound only — avoids CI flake while still catching a regression to a walk.
+    expect(oldMs).toBeLessThan(Math.max(todayMs * 4, todayMs + 50));
+    expect(oldMs / 200).toBeLessThan(200);
+  });
+});
+
 describe('splitSeries keeps every occurrence on its original date', () => {
   const WIDE = { from: '2000-01-01', to: '2100-01-01' } as const;
 

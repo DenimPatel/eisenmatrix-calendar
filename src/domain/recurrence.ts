@@ -7,6 +7,7 @@ import type {
   RecurrenceRule,
 } from '@/types';
 import {
+  calendarDaysBetween,
   clampDayOfMonth,
   dateKeyOf,
   endOfDay,
@@ -50,6 +51,51 @@ function dailyStepsTo(base: Date, interval: number, target: Date): number {
   return days <= 0 ? 0 : Math.ceil(days / interval);
 }
 
+/** Weekly jump (109-A): mirror of `dailyStepsTo` in interval-weeks anchored at the series week;
+ * `tally` = emitted candidates strictly before `target`, partial first week included. */
+function weeklyWeekdaysOf(rule: RecurrenceRule, seriesStart: Date): number[] {
+  return (rule.byWeekday && rule.byWeekday.length ? [...rule.byWeekday] : [seriesStart.getDay()])
+    .map((d) => ((d % 7) + 7) % 7)
+    .sort((a, b) => a - b);
+}
+
+function weeklyJump(
+  rule: RecurrenceRule,
+  seriesStart: Date,
+  target: Date,
+): { weekStart: Date; steps: number; tally: number } {
+  const interval = intervalOf(rule);
+  const base = startOfDay(seriesStart);
+  const weekStartsOn = rule.weekStartsOn ?? 1;
+  const weekdays = weeklyWeekdaysOf(rule, seriesStart);
+  const anchorWeek = startOfWeek(base, weekStartsOn);
+  const targetWeek = startOfWeek(startOfDay(target), weekStartsOn);
+  const weekDiff = Math.floor(calendarDaysBetween(anchorWeek, targetWeek) / 7);
+  const steps = weekDiff <= 0 ? 0 : Math.ceil(weekDiff / interval);
+  const jumpWeek = addDays(anchorWeek, steps * 7 * interval);
+  // Tally the candidates the walk emitted strictly before `target`, arithmetically:
+  // anchor-week candidates at/after `base` (the partial first week may emit fewer),
+  // one per weekday for each whole interval-week strictly between anchor and jump week,
+  // plus jump-week candidates before `target`. When `steps === 0` the jump week IS the
+  // anchor week, so its pre-target candidates are counted once, not twice.
+  let tally = 0;
+  const targetDay = startOfDay(target);
+  for (const wd of weekdays) {
+    const offset = (wd - weekStartsOn + 7) % 7;
+    const inAnchor = addDays(anchorWeek, offset);
+    if (inAnchor.getTime() >= base.getTime() && inAnchor.getTime() < targetDay.getTime())
+      tally += 1;
+    if (steps > 0) {
+      tally += steps - 1;
+      const inJump = addDays(jumpWeek, offset);
+      if (inJump.getTime() < targetDay.getTime()) tally += 1;
+    }
+  }
+  // `weekdays` is sorted but not deduped, exactly as the generator produces it: a duplicated
+  // weekday yields duplicate-dated candidates in the old walk and tallies the same way here.
+  return { weekStart: jumpWeek, steps, tally };
+}
+
 /**
  * Lazily yield the canonical (unfiltered) occurrence dates for a rule.
  * Consumers break as soon as they pass their window, so the guard is only a
@@ -74,12 +120,10 @@ function* candidateDates(rule: RecurrenceRule, seriesStart: Date, fromDay?: Date
 
   if (rule.freq === 'weekly') {
     const weekStartsOn = rule.weekStartsOn ?? 1;
-    const weekdays = (
-      rule.byWeekday && rule.byWeekday.length ? [...rule.byWeekday] : [seriesStart.getDay()]
-    )
-      .map((d) => ((d % 7) + 7) % 7)
-      .sort((a, b) => a - b);
-    let weekStart = startOfWeek(base, weekStartsOn);
+    const weekdays = weeklyWeekdaysOf(rule, seriesStart);
+    let weekStart = fromDay
+      ? weeklyJump(rule, seriesStart, fromDay).weekStart
+      : startOfWeek(base, weekStartsOn);
     while (guard++ < MAX_ITERATIONS) {
       const dates: Date[] = [];
       for (const wd of weekdays) {
@@ -326,12 +370,19 @@ export function expandOccurrences(item: Item, from: Date, to: Date): Occurrence[
     if (candDay < jumpFromDay) jumpFromDay = candDay;
   }
 
-  // Daily jump: skipped candidates still consume `count`, tallied arithmetically.
+  // Daily/weekly jump: skipped candidates still consume `count`, tallied arithmetically.
   const base = startOfDay(seriesStart);
   if (rule.freq === 'daily') {
     generated = dailyStepsTo(base, intervalOf(rule), jumpFromDay);
     if (untilDay && addDays(base, generated * intervalOf(rule)) > untilDay) return [];
     if (rule.count !== undefined && generated >= rule.count) return [];
+  } else if (rule.freq === 'weekly') {
+    // Seed before the jump week, not before `jumpFromDay`: the generator re-yields the jump
+    // week's pre-target candidates, so seeding with the before-target tally would count them twice.
+    const jump = weeklyJump(rule, seriesStart, jumpFromDay);
+    generated = weeklyJump(rule, seriesStart, jump.weekStart).tally;
+    if (rule.count !== undefined && generated >= rule.count) return [];
+    if (untilDay && startOfDay(jumpFromDay).getTime() > untilDay.getTime()) return [];
   }
 
   for (const candidate of candidateDates(rule, seriesStart, jumpFromDay)) {
@@ -427,6 +478,20 @@ function occurrencesBeforeKey(item: Item, rule: RecurrenceRule, fromKey: string)
     return generated;
   }
 
+  // Weekly: same arithmetic tally as the jump (until still caps via the first candidate at/after
+  // the boundary week — see hasOccurrenceOnOrAfter); the generator below stays the oracle for
+  // until because candidates must be checked against the bound day-by-day this week only.
+  if (rule.freq === 'weekly') {
+    generated = weeklyJump(rule, seriesStart, boundaryDay).tally;
+    if (rule.count !== undefined) generated = Math.min(generated, rule.count);
+    if (untilDay && generated > 0) {
+      // Candidates up to and including untilDay: tally before untilDay+1, capped by until.
+      const beforeUntilNext = weeklyJump(rule, seriesStart, addDays(startOfDay(untilDay), 1)).tally;
+      generated = Math.min(generated, beforeUntilNext);
+    }
+    return generated;
+  }
+
   for (const candidate of candidateDates(rule, seriesStart)) {
     const day = startOfDay(candidate);
     if (untilDay && day > untilDay) break;
@@ -466,6 +531,32 @@ export function hasOccurrenceOnOrAfter(item: Item, fromKey: string): boolean {
     generated = dailyStepsTo(base, intervalOf(rule), boundaryDay);
     if (rule.count !== undefined && generated >= rule.count) return false;
     if (untilDay) return addDays(base, generated * intervalOf(rule)) <= untilDay;
+    return true;
+  }
+
+  if (rule.freq === 'weekly') {
+    const jump = weeklyJump(rule, seriesStart, boundaryDay);
+    generated = jump.tally;
+    if (rule.count !== undefined && generated >= rule.count) return false;
+    if (untilDay) {
+      // First candidate at/after boundaryDay must also be <= untilDay.
+      // First valid candidate at/after boundaryDay, in week order (Mon week: Sunday last),
+      // filtered to >= DTSTART like the walk — a pre-DTSTART weekday must not satisfy `until`.
+      const weekStartsOn = rule.weekStartsOn ?? 1;
+      const base = startOfDay(seriesStart);
+      const byOffset = weeklyWeekdaysOf(rule, seriesStart).sort(
+        (a, b) => ((a - weekStartsOn + 7) % 7) - ((b - weekStartsOn + 7) % 7),
+      );
+      for (let w = 0; w < 2; w++) {
+        const week = w === 0 ? jump.weekStart : addDays(jump.weekStart, 7 * intervalOf(rule));
+        for (const wd of byOffset) {
+          const cand = addDays(week, (wd - weekStartsOn + 7) % 7);
+          if (cand.getTime() < boundaryDay.getTime() || cand.getTime() < base.getTime()) continue;
+          return cand.getTime() <= untilDay.getTime();
+        }
+      }
+      return false;
+    }
     return true;
   }
 
