@@ -13,6 +13,20 @@
     --accent: 79 70 229;
     --accent-fg: 255 255 255;
     --accent-soft: 238 242 255;
+    /* Status hues are the prior ad-hoc steps: 700 text on 50 fill (light).
+       Solid 500/600 steps stay available for fills/icons (Part B). */
+    --success: 16 185 129;
+    --success-fg: 4 120 87;
+    --success-soft: 236 253 245;
+    --warning: 245 158 11;
+    --warning-fg: 180 83 9;
+    --warning-soft: 255 251 235;
+    --danger: 244 63 94;
+    --danger-fg: 190 18 60;
+    --danger-soft: 255 241 242;
+    --accent-2: 2 132 199;
+    --accent-2-fg: 3 105 161;
+    --accent-2-soft: 240 249 255;
     --q1: 220 38 38;
     --q2: 2 132 199;
     --q3: 217 119 6;
@@ -30,6 +44,19 @@
     --accent: 129 140 248;
     --accent-fg: 15 23 42;
     --accent-soft: 30 27 75;
+    /* Dark steps mirror the light ones: 300 text on 950 fill. */
+    --success: 52 211 153;
+    --success-fg: 110 231 183;
+    --success-soft: 2 44 34;
+    --warning: 251 191 36;
+    --warning-fg: 252 211 77;
+    --warning-soft: 69 26 3;
+    --danger: 251 113 133;
+    --danger-fg: 253 164 175;
+    --danger-soft: 76 5 25;
+    --accent-2: 56 189 248;
+    --accent-2-fg: 125 211 252;
+    --accent-2-soft: 8 47 73;
     --q1: 248 113 113;
     --q2: 56 189 248;
     --q3: 251 191 36;

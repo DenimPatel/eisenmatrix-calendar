@@ -17,6 +17,26 @@ export default {
           fg: 'rgb(var(--accent-fg) / <alpha-value>)',
           soft: 'rgb(var(--accent-soft) / <alpha-value>)',
         },
+        success: {
+          DEFAULT: 'rgb(var(--success) / <alpha-value>)',
+          fg: 'rgb(var(--success-fg) / <alpha-value>)',
+          soft: 'rgb(var(--success-soft) / <alpha-value>)',
+        },
+        warning: {
+          DEFAULT: 'rgb(var(--warning) / <alpha-value>)',
+          fg: 'rgb(var(--warning-fg) / <alpha-value>)',
+          soft: 'rgb(var(--warning-soft) / <alpha-value>)',
+        },
+        danger: {
+          DEFAULT: 'rgb(var(--danger) / <alpha-value>)',
+          fg: 'rgb(var(--danger-fg) / <alpha-value>)',
+          soft: 'rgb(var(--danger-soft) / <alpha-value>)',
+        },
+        accent2: {
+          DEFAULT: 'rgb(var(--accent-2) / <alpha-value>)',
+          fg: 'rgb(var(--accent-2-fg) / <alpha-value>)',
+          soft: 'rgb(var(--accent-2-soft) / <alpha-value>)',
+        },
         q1: 'rgb(var(--q1) / <alpha-value>)',
         q2: 'rgb(var(--q2) / <alpha-value>)',
         q3: 'rgb(var(--q3) / <alpha-value>)',

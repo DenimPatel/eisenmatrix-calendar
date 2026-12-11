@@ -26,23 +26,24 @@ describe('statusClasses', () => {
     expect(new Set(classes).size).toBe(statuses.length);
   });
 
-  it('carries an explicit dark-mode variant on the coloured statuses', () => {
-    for (const status of ['done', 'doing', 'cancelled'] as ItemStatus[]) {
-      expect(statusClasses(status)).toContain('dark:');
+  it('uses theme-aware semantic tokens on every status, with no dark: overrides', () => {
+    for (const status of statuses) {
+      expect(statusClasses(status)).not.toContain('dark:');
     }
+    expect(statusClasses('todo')).toContain('bg-elevated');
+    expect(statusClasses('todo')).toContain('text-muted');
+    expect(statusClasses('cancelled')).toContain('line-through');
   });
 
-  it('styles todo with theme-aware semantic tokens instead of a dark: override', () => {
-    // The default branch relies on bg-elevated/text-muted, which already flip with the
-    // theme, so it intentionally has no `dark:` variant.
-    const todo = statusClasses('todo');
-    expect(todo).toContain('bg-elevated');
-    expect(todo).toContain('text-muted');
-    expect(todo).not.toContain('dark:');
+  it('styles the done status with the success token', () => {
+    expect(statusClasses('done')).toContain('bg-success-soft');
+    expect(statusClasses('done')).toContain('text-success-fg');
+    expect(statusClasses('done')).not.toContain('emerald');
   });
 
-  it('styles the done status as a green completed chip', () => {
-    expect(statusClasses('done')).toContain('emerald');
+  it('styles the doing status with the accent2 token', () => {
+    expect(statusClasses('doing')).toContain('bg-accent2-soft');
+    expect(statusClasses('doing')).toContain('text-accent2-fg');
   });
 });
 
@@ -51,8 +52,14 @@ describe('priorityBadgeClasses', () => {
     expect(priorityBadgeClasses('high')).not.toBe(priorityBadgeClasses('low'));
   });
 
-  it('is dark-mode-safe for both priorities', () => {
-    expect(priorityBadgeClasses('high')).toContain('dark:');
-    expect(priorityBadgeClasses('low')).toContain('dark:');
+  it('styles high priority with the danger token and low with accent2', () => {
+    expect(priorityBadgeClasses('high')).toContain('bg-danger-soft');
+    expect(priorityBadgeClasses('high')).toContain('text-danger-fg');
+    expect(priorityBadgeClasses('low')).toContain('bg-accent2-soft');
+  });
+
+  it('uses semantic tokens for both priorities, with no dark: overrides', () => {
+    expect(priorityBadgeClasses('high')).not.toContain('dark:');
+    expect(priorityBadgeClasses('low')).not.toContain('dark:');
   });
 });

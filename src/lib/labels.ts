@@ -106,11 +106,11 @@ export function weekdayFullLabels(weekStartsOn: 0 | 1): string[] {
 export function statusClasses(status: ItemStatus): string {
   switch (status) {
     case 'done':
-      return 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-300';
+      return 'border-success/40 bg-success-soft text-success-fg';
     case 'doing':
-      return 'border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-900 dark:bg-sky-950 dark:text-sky-300';
+      return 'border-accent2/40 bg-accent2-soft text-accent2-fg';
     case 'cancelled':
-      return 'border-slate-200 bg-slate-100 text-slate-500 line-through dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400';
+      return 'border-border bg-elevated text-muted line-through';
     default:
       return 'border-border bg-elevated text-muted';
   }
@@ -118,8 +118,8 @@ export function statusClasses(status: ItemStatus): string {
 
 export function priorityBadgeClasses(priority: Priority): string {
   return priority === 'high'
-    ? 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-300'
-    : 'border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-900 dark:bg-sky-950 dark:text-sky-300';
+    ? 'border-danger/40 bg-danger-soft text-danger-fg'
+    : 'border-accent2/40 bg-accent2-soft text-accent2-fg';
 }
 
 export const AISLE_PRESETS = [
