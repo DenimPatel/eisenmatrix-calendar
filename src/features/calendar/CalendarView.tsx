@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useDraggable } from '@dnd-kit/core';
 import {
   addDays,
   addMonths,
@@ -52,6 +53,53 @@ const YEAR_CARD_LIMIT = 5;
 /** Day an occurrence is shown on: its effective (override-adjusted) start, not its candidate key. */
 function bucketKeyOf(occ: Occurrence): string {
   return dateKeyOf(occ.start) ?? occ.occKey;
+}
+
+// Month/week cell chip (#114): the chip itself is the drag activator; click opens the editor
+// (PointerSensor 6px + `isDragging` guard separate click from drag). Mobile dots stay plain spans.
+function CalendarChip({ occ, onClick }: { occ: Occurrence; onClick: () => void }) {
+  const { item } = occ;
+  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
+    id: `${item.id}:${occ.occKey}`,
+    data: {
+      dragType: 'item',
+      item,
+      occurrenceKey: occ.occKey,
+      occStart: occ.start,
+      occEnd: occ.end,
+      occAllDay: occ.allDay,
+    },
+  });
+  const meta = KIND_META[item.kind];
+  const style = transform
+    ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` }
+    : undefined;
+  return (
+    <button
+      ref={setNodeRef}
+      type="button"
+      onClick={() => {
+        if (!isDragging) onClick();
+      }}
+      title={occ.title}
+      {...listeners}
+      {...attributes}
+      style={style}
+      className={cn(
+        'block w-full cursor-grab truncate rounded border px-1.5 py-1 text-left text-[11px] leading-4 active:cursor-grabbing',
+        meta.chipClass,
+        isDragging && 'opacity-0',
+        occ.status === 'done' && 'opacity-70 line-through',
+        occ.status === 'cancelled' && 'opacity-50 line-through',
+      )}
+    >
+      <span className="mr-1 inline-flex align-middle">
+        <span aria-hidden="true" className={cn('h-2 w-2 rounded-full', meta.dotClass)} />
+      </span>
+      {formatTime(occ.start) && <span className="mr-1 font-medium">{formatTime(occ.start)}</span>}
+      {occ.title}
+    </button>
+  );
 }
 
 export function CalendarView() {
@@ -465,34 +513,13 @@ export function CalendarView() {
                     </div>
                   )}
                   <div className="hidden space-y-1 sm:block">
-                    {shown.map((occ) => {
-                      const meta = KIND_META[occ.item.kind];
-                      return (
-                        <button
-                          key={`${occ.item.id}-${occ.occKey}`}
-                          type="button"
-                          onClick={() => openEditor(occ.item, occ.occKey)}
-                          title={occ.title}
-                          className={cn(
-                            'block w-full truncate rounded border px-1.5 py-1 text-left text-[11px] leading-4',
-                            meta.chipClass,
-                            occ.status === 'done' && 'opacity-70 line-through',
-                            occ.status === 'cancelled' && 'opacity-50 line-through',
-                          )}
-                        >
-                          <span className="mr-1 inline-flex align-middle">
-                            <span
-                              aria-hidden="true"
-                              className={cn('h-2 w-2 rounded-full', meta.dotClass)}
-                            />
-                          </span>
-                          {formatTime(occ.start) && (
-                            <span className="mr-1 font-medium">{formatTime(occ.start)}</span>
-                          )}
-                          {occ.title}
-                        </button>
-                      );
-                    })}
+                    {shown.map((occ) => (
+                      <CalendarChip
+                        key={`${occ.item.id}-${occ.occKey}`}
+                        occ={occ}
+                        onClick={() => openEditor(occ.item, occ.occKey)}
+                      />
+                    ))}
                     {dayOccurrences.length > MONTH_CELL_LIMIT && (
                       <button
                         type="button"

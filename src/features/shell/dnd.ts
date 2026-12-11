@@ -5,6 +5,10 @@ export interface ItemDragData {
   dragType: 'item';
   item: Item;
   occurrenceKey?: string | null;
+  // Effective occurrence start/end from a calendar chip; undefined = series values.
+  occStart?: string | null;
+  occEnd?: string | null;
+  occAllDay?: boolean;
 }
 
 export interface QuadrantDropData {

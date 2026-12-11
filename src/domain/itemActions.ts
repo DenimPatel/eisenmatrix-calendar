@@ -4,7 +4,9 @@ import {
   calendarDaysBetween,
   dateKeyOf,
   formatISODate,
+  formatISODateTime,
   parseLocalDate,
+  addDays as addDaysToDate,
   startOfDay,
   endOfDay,
 } from '@/lib/date';
@@ -18,6 +20,7 @@ import {
   splitSeries,
 } from './recurrence';
 import { createItem } from './itemFactory';
+import type { ItemDragData } from '@/features/shell/dnd';
 import { completeOccurrencePatch } from './completeOccurrence';
 import type { ShoppingLineDraft } from './quickadd';
 import { pruneExpiredAbsolute } from './reminders';
@@ -845,6 +848,45 @@ export async function setPriority(
   importance: Priority,
 ): Promise<void> {
   await patchItem(item.id, { urgency, importance }, { silent: true });
+}
+
+// Shift a local date(-time) by whole calendar days, preserving time-of-day/shape; null if empty.
+function shiftValueDays(value: string | null | undefined, days: number): string | null {
+  if (!value || days === 0) return value ?? null;
+  const parsed = parseLocalDate(value);
+  if (!parsed) return value;
+  const shifted = addDaysToDate(parsed, days);
+  return value.includes('T') ? formatISODateTime(shifted) : formatISODate(shifted);
+}
+
+// Reschedule a dragged occurrence onto `dateKey`, preserving duration/time (#114): a recurring
+// item moves only this occurrence via an override (series anchor untouched); a plain item patches
+// start/end/dueAt. Same-day (or bad/dateless) drops write nothing. Resolves to whether a row was written.
+export async function rescheduleToDay(drag: ItemDragData, dateKey: string): Promise<boolean> {
+  const dest = parseLocalDate(dateKey);
+  if (!dest) return false;
+  const stored = (await itemRepo.get(drag.item.id)) ?? drag.item; // stored row is authoritative
+  const srcStart = drag.occStart ?? stored.start;
+  const srcDate = srcStart ? parseLocalDate(srcStart) : null;
+  if (!srcDate) return false;
+  const days = calendarDaysBetween(srcDate, dest);
+  if (days === 0) return false;
+  const nextStart = shiftValueDays(srcStart, days);
+  const nextEnd = shiftValueDays(drag.occEnd !== undefined ? drag.occEnd : stored.end, days);
+  if (stored.recurrence) {
+    const key = drag.occurrenceKey ?? dateKeyOf(stored.start) ?? dateKeyOf(srcStart);
+    if (!key) return false;
+    await updateOccurrence(stored, key, { start: nextStart!, end: nextEnd ?? undefined });
+    return true;
+  }
+  const patch: ItemPatch = { start: nextStart, allDay: drag.occAllDay ?? stored.allDay };
+  if (stored.dueAt && dateKeyOf(stored.dueAt) === dateKeyOf(stored.start))
+    patch.dueAt = shiftValueDays(stored.dueAt, days);
+  if (nextEnd !== undefined) patch.end = nextEnd;
+  const result = await patchItemAtomic(stored.id, (fresh) => (fresh.recurrence ? null : patch), {
+    silent: true,
+  });
+  return result !== undefined;
 }
 
 // Quick-log numeric goal progress: atomic read-modify-write, silent, history-free.
