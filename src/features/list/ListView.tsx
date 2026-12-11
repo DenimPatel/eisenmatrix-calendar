@@ -12,7 +12,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useItems, useLists } from '@/hooks/useData';
+import { useItems, useLists, useSetting } from '@/hooks/useData';
 import { useUiStore, type Filters } from '@/store/useUiStore';
 import { Droppable } from '@/features/shell/Droppable';
 import { Button } from '@/components/ui/Button';
@@ -31,14 +31,21 @@ import {
   restoreItems,
   toggleDone,
 } from '@/domain/itemActions';
-import { listRepo, itemRepo } from '@/db/repository';
+import { listRepo, itemRepo, settingsRepo } from '@/db/repository';
 import { newId } from '@/lib/id';
 import { quadrantOf, priorityScore } from '@/domain/eisenhower';
-import { countActiveFilters, matchesFilters } from '@/domain/filters';
+import {
+  cloneFilters,
+  countActiveFilters,
+  matchesFilters,
+  normalizeSavedFilters,
+  upsertSavedFilter,
+} from '@/domain/filters';
 import { ITEM_KIND_LABELS, ITEM_STATUS_LABELS, PRIORITY_LABELS, statusClasses } from '@/lib/labels';
 import { formatISODate, todayKey } from '@/lib/date';
 import { cn } from '@/lib/cn';
-import type { Item, List } from '@/types';
+import type { AppSettings, Item, List } from '@/types';
+import { DEFAULT_SETTINGS } from '@/types';
 
 type SortKey = 'date' | 'priority' | 'title' | 'created' | 'archived';
 type DimKey = 'kinds' | 'statuses' | 'priorities';
@@ -69,6 +76,13 @@ export function ListView() {
   const openEditor = useUiStore((s) => s.openEditor);
   const filters = useUiStore((s) => s.filters);
   const setFilters = useUiStore((s) => s.setFilters);
+  const applyFilters = useUiStore((s) => s.applyFilters);
+  const settings = useSetting<AppSettings>('app', DEFAULT_SETTINGS);
+  const savedViews = useMemo(
+    () => normalizeSavedFilters(settings.savedFilters),
+    [settings.savedFilters],
+  );
+  const [savedName, setSavedName] = useState('');
   const [sortKey, setSortKey] = useState<SortKey>('date');
   const [sortAsc, setSortAsc] = useState(true);
   const [selection, setSelection] = useState<Set<string>>(new Set());
@@ -252,6 +266,17 @@ export function ListView() {
     if (!tag || filters.tags.includes(tag)) return;
     setFilters({ tags: [...filters.tags, tag] });
     setTagDraft('');
+  };
+  const saveCurrentView = async () => {
+    const name = savedName.trim();
+    if (!name || !hasActiveFilter) return;
+    const next = upsertSavedFilter(savedViews, name, cloneFilters(filters));
+    await settingsRepo.merge<AppSettings>('app', { savedFilters: next }, DEFAULT_SETTINGS);
+    setSavedName('');
+  };
+  const deleteSavedView = async (id: string) => {
+    const next = savedViews.filter((view) => view.id !== id);
+    await settingsRepo.merge<AppSettings>('app', { savedFilters: next }, DEFAULT_SETTINGS);
   };
   const chips: { label: string; clear: () => void }[] = [
     ...DIMS.flatMap((d) =>
@@ -558,6 +583,50 @@ export function ListView() {
             </Button>
           </div>
         )}
+
+        <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
+          <span className="text-xs font-semibold text-muted">Saved views</span>
+          {savedViews.map((view) => (
+            <span
+              key={view.id}
+              className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs"
+            >
+              <button
+                type="button"
+                aria-label={`Apply saved view ${view.name}`}
+                onClick={() => applyFilters(cloneFilters(view.filters))}
+                className="font-medium text-fg"
+              >
+                {view.name}
+              </button>
+              <button
+                type="button"
+                aria-label={`Delete saved view ${view.name}`}
+                onClick={() => void deleteSavedView(view.id)}
+                className="font-bold text-muted hover:text-fg"
+              >
+                ×
+              </button>
+            </span>
+          ))}
+          <input
+            className="input h-7 w-36 text-xs"
+            placeholder="View name…"
+            aria-label="Saved view name"
+            value={savedName}
+            onChange={(e) => setSavedName(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && void saveCurrentView()}
+          />
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={!savedName.trim() || !hasActiveFilter}
+            onClick={() => void saveCurrentView()}
+          >
+            Save current
+          </Button>
+          <span className="text-xs text-muted">Saving with an existing name overwrites it.</span>
+        </div>
 
         {selectedItems.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 border-b border-border bg-accent-soft px-3 py-2 text-sm">

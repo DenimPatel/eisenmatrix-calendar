@@ -97,6 +97,7 @@ interface UiState {
   closeEditor: () => void;
 
   setFilters: (patch: Partial<Filters>) => void;
+  applyFilters: (filters: Filters) => void;
   resetFilters: () => void;
 
   pushToast: (toast: Omit<Toast, 'id' | 'duration'> & { duration?: number }) => string;
@@ -225,6 +226,16 @@ export const useUiStore = create<UiState>((set, get) => ({
     set({ editor: { open: false, item: null, occurrenceKey: null, splitMode: 'all' } }),
 
   setFilters: (patch) => set((s) => ({ filters: { ...s.filters, ...patch } })),
+  applyFilters: (filters) =>
+    set({
+      filters: {
+        ...filters,
+        kinds: [...filters.kinds],
+        statuses: [...filters.statuses],
+        priorities: [...filters.priorities],
+        tags: [...filters.tags],
+      },
+    }),
   resetFilters: () => set({ filters: { ...DEFAULT_FILTERS } }),
 
   pushToast: (toast) => {
