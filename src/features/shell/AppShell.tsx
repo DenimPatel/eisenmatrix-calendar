@@ -31,7 +31,7 @@ import { Button } from '@/components/ui/Button';
 import { useUiStore } from '@/store/useUiStore';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { QUADRANTS } from '@/domain/eisenhower';
-import { patchItem, rescheduleToDay, setPriority } from '@/domain/itemActions';
+import { moveItemToList, rescheduleToDay, setPriority } from '@/domain/itemActions';
 import { createItem } from '@/domain/itemFactory';
 import { formatISODate } from '@/lib/date';
 
@@ -73,7 +73,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
 
     if (drop.dropType === 'list') {
-      await patchItem(item.id, { listId: drop.listId }, { silent: true });
+      await moveItemToList(item, drop.listId);
       return;
     }
 

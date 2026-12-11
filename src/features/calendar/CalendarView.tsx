@@ -422,6 +422,7 @@ export function CalendarView() {
             occurrences={byDay.get(formatISODate(currentDate)) ?? []}
             onEdit={openEditor}
             onAdd={() => addOn(currentDate)}
+            droppableDay={formatISODate(currentDate)}
           />
         </div>
       ) : (
@@ -551,6 +552,7 @@ export function CalendarView() {
                 occurrences={byDay.get(selectedInView) ?? []}
                 onEdit={openEditor}
                 onAdd={() => addOn(selectedDate)}
+                droppableDay={selectedInView}
               />
             </div>
           )}
@@ -564,10 +566,15 @@ function AgendaList({
   occurrences,
   onEdit,
   onAdd,
+  droppableDay,
 }: {
   occurrences: Occurrence[];
   onEdit: (item: Occurrence['item'], occKey?: string | null) => void;
   onAdd: () => void;
+  // #114 Part B: when set, the (non-empty) list is a drop target for that day (criterion 3:
+  // dragging onto the day's agenda reschedules to that day). The empty state must stay a plain
+  // empty state — a droppable around it would invite drops that do nothing (issue intent).
+  droppableDay?: string | null;
 }) {
   if (!occurrences.length) {
     return (
@@ -583,7 +590,7 @@ function AgendaList({
       />
     );
   }
-  return (
+  const body = (
     <div className="space-y-2">
       {occurrences
         .slice()
@@ -594,12 +601,25 @@ function AgendaList({
             item={occ.item}
             occurrenceKey={occ.occKey}
             start={occ.start}
+            end={occ.end}
+            allDay={occ.allDay}
             status={occ.status}
             showKind
             onEdit={onEdit}
           />
         ))}
     </div>
+  );
+  if (!droppableDay) return body;
+  return (
+    <Droppable
+      id={`day-agenda-${droppableDay}`}
+      data={{ dropType: 'day', dateKey: droppableDay }}
+      className="rounded-lg"
+      activeClassName="bg-accent-soft ring-1 ring-inset ring-accent"
+    >
+      {body}
+    </Droppable>
   );
 }
 

@@ -1186,3 +1186,39 @@ describe('CalendarView draggable chips (#114 Part A)', () => {
     await unmount(m);
   });
 });
+
+describe('CalendarView day agenda rows (#114 Part B)', () => {
+  const title = 'Agenda drag row';
+  beforeEach(async () => {
+    await itemRepo.replaceAll([
+      createItem({
+        kind: 'event',
+        title,
+        start: `${todayKey()}T09:00`,
+        end: `${todayKey()}T10:00`,
+        allDay: false,
+      }),
+    ]);
+    useUiStore.getState().resetFilters();
+    useUiStore.getState().closeEditor();
+  });
+  it('day-mode agenda row is a keyboard-focusable dnd activator; click opens editor', async () => {
+    const m = await mountCalendar(1);
+    await switchMode(m.host, 'day');
+    await waitForOccurrences(m.host, [title]);
+    // The agenda row's edit button carries dnd-kit activator attrs (ItemCard pattern).
+    const row = Array.from(m.host.querySelectorAll('button')).find(
+      (el) => el.textContent?.includes(title) && el.getAttribute('aria-label') === null,
+    );
+    expect(row, 'agenda row button').toBeDefined();
+    expect(row!.getAttribute('tabindex')).toBe('0');
+    expect(row!.getAttribute('role')).toBe('button');
+    // The non-empty agenda is wrapped in the day droppable (#114 crit. 3).
+    expect(row!.closest('div.space-y-2')?.parentElement?.className).toBe('rounded-lg');
+    await act(async () => row!.click());
+    const editor = useUiStore.getState().editor;
+    expect(editor.open).toBe(true);
+    expect(editor.item?.title).toBe(title);
+    await unmount(m);
+  });
+});

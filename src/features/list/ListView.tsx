@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDraggable } from '@dnd-kit/core';
 import {
   Archive,
   ArchiveRestore,
@@ -768,28 +769,7 @@ export function ListView() {
                       >
                         <CheckCircle2 size={20} />
                       </button>
-                      <button
-                        type="button"
-                        className="block min-w-0 flex-1 text-left"
-                        onClick={() => openEditor(item)}
-                      >
-                        <div
-                          className={cn(
-                            'truncate text-sm font-medium text-fg',
-                            item.status === 'done' && 'text-muted line-through',
-                          )}
-                        >
-                          {item.title || 'Untitled'}
-                        </div>
-                        <div className="flex items-center gap-1.5 text-[11px] text-muted">
-                          <Badge tone="muted" className="px-1 py-0 text-[10px]">
-                            {ITEM_KIND_LABELS[item.kind]}
-                          </Badge>
-                          {item.tags.slice(0, 2).map((tag) => (
-                            <span key={tag}>#{tag}</span>
-                          ))}
-                        </div>
-                      </button>
+                      <ListRowTitle item={item} onOpen={() => openEditor(item)} />
                     </div>
                     <span role="cell" className="hidden truncate text-xs text-muted xl:block">
                       {list?.name ?? '—'}
@@ -952,6 +932,51 @@ export function ListView() {
         onCancel={() => setDeletingList(null)}
       />
     </div>
+  );
+}
+
+// Row title (#114 Part B): the title button is the drag activator (Part A chip pattern) so a
+// row can be dropped on a sidebar list (AppShell `list:` case) to move it. Archived rows are
+// never draggable; the checkbox/done/Restore controls keep their own handlers untouched.
+function ListRowTitle({ item, onOpen }: { item: Item; onOpen: () => void }) {
+  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
+    id: item.id,
+    data: { dragType: 'item', item, occurrenceKey: null },
+    disabled: !!item.archivedAt,
+  });
+  const style = transform
+    ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` }
+    : undefined;
+  return (
+    <button
+      ref={setNodeRef}
+      type="button"
+      className="block min-w-0 flex-1 text-left"
+      onClick={() => {
+        if (!isDragging) onOpen();
+      }}
+      // dnd-kit emits role/tabindex even when disabled, so archived rows get no activator props at all.
+      {...(item.archivedAt ? {} : listeners)}
+      {...(item.archivedAt ? {} : attributes)}
+      style={style}
+    >
+      <div
+        className={cn(
+          'truncate text-sm font-medium text-fg',
+          item.status === 'done' && 'text-muted line-through',
+        )}
+      >
+        {item.title || 'Untitled'}
+      </div>
+      <div className="flex items-center gap-1.5 text-[11px] text-muted">
+        <Badge tone="muted" className="px-1 py-0 text-[10px]">
+          {ITEM_KIND_LABELS[item.kind]}
+        </Badge>
+        {item.tags.slice(0, 2).map((tag) => (
+          <span key={tag}>#{tag}</span>
+        ))}
+      </div>
+    </button>
   );
 }
 

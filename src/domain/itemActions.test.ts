@@ -14,6 +14,7 @@ import {
   createItemsPersisted,
   deleteItem,
   deleteItems,
+  moveItemToList,
   moveItems,
   patchItem,
   pruneItemReminders,
@@ -2247,5 +2248,61 @@ describe('rescheduleToDay (#114)', () => {
     const dateless = await seed({ kind: 'task', title: 'No date' });
     expect(await rescheduleToDay({ dragType: 'item', item: dateless }, '2026-08-15')).toBe(false);
     expect(await rescheduleToDay({ dragType: 'item', item }, 'not-a-date')).toBe(false);
+  });
+  it('agenda row drag with effective occ bounds moves an override occurrence (#114 Part B)', async () => {
+    const item = await seed({
+      title: 'Weekly sync',
+      start: '2026-08-10T09:00',
+      end: '2026-08-10T10:00',
+      allDay: false,
+      recurrence: { freq: 'weekly', interval: 1, weekStartsOn: 1, exceptions: [], overrides: {} },
+    });
+    // ItemCard passes effective bounds; srcStart drives the delta, occKey picks the override.
+    expect(
+      await rescheduleToDay(
+        {
+          dragType: 'item',
+          item,
+          occurrenceKey: '2026-08-17',
+          occStart: '2026-08-17T09:00',
+          occEnd: '2026-08-17T10:00',
+          occAllDay: false,
+        },
+        '2026-08-21',
+      ),
+    ).toBe(true);
+    const s = await get(item);
+    expect(s.start).toBe('2026-08-10T09:00');
+    expect(s.recurrence?.overrides['2026-08-17']).toEqual({
+      start: '2026-08-21T09:00',
+      end: '2026-08-21T10:00',
+    });
+  });
+});
+
+describe('moveItemToList (#114 Part B)', () => {
+  it('moves to a list (one undo entry), then to Inbox as null', async () => {
+    const item = createItem({ kind: 'task', title: 'Movable' });
+    await itemRepo.replaceAll([item]);
+    useUiStore.getState().clearUndo();
+    expect(await moveItemToList(item, 'list-1')).toBe(true);
+    expect((await itemRepo.get(item.id))!.listId).toBe('list-1');
+    expect(useUiStore.getState().undoStack).toHaveLength(1);
+    await useUiStore.getState().undo();
+    expect((await itemRepo.get(item.id))!.listId).toBeNull();
+    expect(await moveItemToList(item, 'inbox')).toBe(false); // already inbox (null): no write
+    expect(await moveItemToList(item, 'list-1')).toBe(true);
+    expect(await moveItemToList(item, 'inbox')).toBe(true);
+    expect((await itemRepo.get(item.id))!.listId).toBeNull();
+  });
+  it('same-target drop writes nothing (no history/undo)', async () => {
+    const item = createItem({ kind: 'task', title: 'Stationary', listId: 'list-1' });
+    await itemRepo.replaceAll([item]);
+    useUiStore.getState().clearUndo();
+    expect(await moveItemToList(item, 'list-1')).toBe(false);
+    const s = (await itemRepo.get(item.id))!;
+    expect(s.listId).toBe('list-1');
+    expect(s.history).toEqual([]);
+    expect(useUiStore.getState().undoStack).toEqual([]);
   });
 });

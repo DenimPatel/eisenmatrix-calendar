@@ -889,6 +889,16 @@ export async function rescheduleToDay(drag: ItemDragData, dateKey: string): Prom
   return result !== undefined;
 }
 
+// Move an item to another list (#114 Part B; 'inbox' is the virtual no-list bucket → null).
+// Same-target drops write nothing. Used by the AppShell `list:` drop case.
+export async function moveItemToList(item: Item, listId: string): Promise<boolean> {
+  const target = listId === 'inbox' ? null : listId;
+  const stored = (await itemRepo.get(item.id)) ?? item;
+  if (stored.listId === target) return false;
+  await patchItem(stored.id, { listId: target }, { silent: true });
+  return true;
+}
+
 // Quick-log numeric goal progress: atomic read-modify-write, silent, history-free.
 // The one toast fires only on the write that crosses the target (#178), decided from the
 // stored row inside the transaction so parallel increments cannot double-fire it.

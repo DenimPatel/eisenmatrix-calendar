@@ -1141,3 +1141,42 @@ describe('ListView list rename and delete (#139)', () => {
     await unmount(mounted);
   });
 });
+
+describe('ListView row drag (#114 Part B)', () => {
+  function titleButton(host: HTMLElement, text: string): HTMLButtonElement {
+    const btn = Array.from(host.querySelectorAll('button')).find(
+      (el) => el.textContent?.includes(text) && !el.getAttribute('aria-label')?.startsWith('Mark'),
+    );
+    expect(btn, `title button "${text}"`).toBeDefined();
+    return btn!;
+  }
+  it('row title is a focusable dnd activator; click opens editor', async () => {
+    await itemRepo.create(createItem({ kind: 'task', title: 'Draggable row' }));
+    const mounted = await mountList();
+    await waitForRow(mounted.host, 'Draggable row');
+    const btn = titleButton(mounted.host, 'Draggable row');
+    expect(btn.getAttribute('tabindex')).toBe('0');
+    expect(btn.getAttribute('role')).toBe('button');
+    await act(async () => btn.click());
+    expect(useUiStore.getState().editor.open).toBe(true);
+    expect(useUiStore.getState().editor.item?.title).toBe('Draggable row');
+    await unmount(mounted);
+  });
+  it('archived row title is not a drag activator', async () => {
+    await itemRepo.create({
+      ...createItem({ kind: 'task', title: 'Archived row' }),
+      archivedAt: Date.now(),
+    });
+    const mounted = await mountList();
+    const label = Array.from(mounted.host.querySelectorAll('label')).find(
+      (el) => el.textContent?.trim() === 'Archived',
+    );
+    await act(async () =>
+      label!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(),
+    );
+    await waitForRow(mounted.host, 'Archived row');
+    const btn = titleButton(mounted.host, 'Archived row');
+    expect(btn.getAttribute('tabindex')).not.toBe('0');
+    await unmount(mounted);
+  });
+});
