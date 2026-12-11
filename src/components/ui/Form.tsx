@@ -75,7 +75,7 @@ export function Field({ label, hint, error, children, className, htmlFor }: Fiel
         </p>
       )}
       {error && (
-        <p id={errorId} role="alert" className="text-xs text-rose-600 dark:text-rose-400">
+        <p id={errorId} role="alert" className="text-xs text-danger">
           {error}
         </p>
       )}
@@ -120,7 +120,7 @@ export function Toggle({
     >
       <span
         className={cn(
-          'inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform',
+          'inline-block h-4 w-4 transform rounded-full bg-accent-fg shadow transition-transform',
           checked ? 'translate-x-6' : 'translate-x-1',
         )}
       />

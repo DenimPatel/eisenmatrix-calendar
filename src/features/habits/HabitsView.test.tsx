@@ -276,7 +276,7 @@ describe('HabitsView heatmap legend and text summary', () => {
     const swatches = legend!.querySelectorAll('span[class*="h-3.5"]');
     expect(swatches).toHaveLength(5);
     expect(swatches[0].classList.contains('bg-border')).toBe(true);
-    expect(swatches[4].className).toContain('bg-emerald-600');
+    expect(swatches[4].className).toContain('bg-success');
     await unmount(mounted);
   });
 
@@ -547,7 +547,7 @@ describe('HabitsView rest (#165)', () => {
       await waitForHeatmap(host, restedTitle);
       const cell = heatmapCell(host, restedTitle, '2026-07-21');
       expect(cell?.tagName).toBe('DIV');
-      expect(cell?.className).toContain('bg-amber-200');
+      expect(cell?.className).toContain('bg-warning/40');
       expect(cell?.getAttribute('title')).toBe('2026-07-21: rested');
       const grid = host.querySelector(
         `[role="group"][aria-label="${restedTitle} completion heatmap"]`,

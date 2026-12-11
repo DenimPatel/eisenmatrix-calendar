@@ -83,6 +83,53 @@ describe('semantic status tokens (#111 Part A)', () => {
     }
   });
 
+  it('keeps the Part B files free of raw palette classes (criterion 6)', () => {
+    const partB = [
+      'src/components/ui/Button.tsx',
+      'src/components/ui/Form.tsx',
+      'src/components/ui/ToastHost.tsx',
+      'src/features/habits/HabitsView.tsx',
+      'src/features/item/ItemCard.tsx',
+      'src/features/bills/BillsView.tsx',
+    ];
+    for (const file of partB) {
+      const text = source(file);
+      expect(text, file).not.toMatch(RAW_PALETTE);
+      expect(text, file).not.toMatch(/\b(?:bg|text)-white\b/);
+      expect(text, file).not.toContain('dark:');
+    }
+  });
+
+  it('migrates the Part B files onto the tokens (criteria 7–9)', () => {
+    const button = source('src/components/ui/Button.tsx');
+    expect(button).toContain("'bg-danger text-accent-fg hover:opacity-90 shadow-sm'");
+
+    const form = source('src/components/ui/Form.tsx');
+    expect(form).toContain('text-xs text-danger');
+    expect(form).toContain('bg-accent-fg');
+
+    const toast = source('src/components/ui/ToastHost.tsx');
+    expect(toast).toContain('text-success');
+    expect(toast).toContain('text-danger');
+
+    const habits = source('src/features/habits/HabitsView.tsx');
+    expect(habits).toContain("'bg-success/25'");
+    expect(habits).toContain("'bg-success/50'");
+    expect(habits).toContain("'bg-success/75'");
+    expect(habits).toContain("'bg-success'");
+    expect(habits).toContain("'bg-warning/40'");
+    expect(habits).toContain('ring-success-fg');
+
+    const itemCard = source('src/features/item/ItemCard.tsx');
+    expect(itemCard).toContain("'border-success bg-success text-accent-fg'");
+    expect(itemCard).toContain("overdue ? 'text-danger' : 'text-muted'");
+
+    const bills = source('src/features/bills/BillsView.tsx');
+    expect(bills).toContain('className="text-success"');
+    expect(bills).toContain('className="text-danger"');
+    expect(bills).toContain("'border-success bg-success text-accent-fg'");
+  });
+
   it('migrates Badge status tones and labels helpers onto the tokens', () => {
     const badge = source('src/components/ui/Badge.tsx');
     expect(badge).toContain('bg-success-soft');

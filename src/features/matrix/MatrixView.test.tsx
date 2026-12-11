@@ -533,8 +533,8 @@ describe('MatrixView sort and due labels (#181)', () => {
       expect(cardText(m.host, 'Future +3')).toContain('Jan 18 · in 3 days');
       expect(cardText(m.host, 'StartOnly task')).toContain('Jan 17 · in 2 days');
       expect(cardText(m.host, 'Undated task')).not.toMatch(/·\s*(overdue|Today|in \d+ days)/);
-      expect(cardEl(m.host, 'Overdue -3').querySelector('.text-rose-600')).not.toBeNull();
-      expect(cardEl(m.host, 'Future +3').querySelector('.text-rose-600')).toBeNull();
+      expect(cardEl(m.host, 'Overdue -3').querySelector('.text-danger')).not.toBeNull();
+      expect(cardEl(m.host, 'Future +3').querySelector('.text-danger')).toBeNull();
     } finally {
       await unmount(m);
     }

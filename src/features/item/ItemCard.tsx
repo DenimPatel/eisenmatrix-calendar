@@ -99,7 +99,7 @@ export function ItemCard({
             className={cn(
               'flex h-4 w-4 items-center justify-center rounded-full border motion-safe:transition-colors',
               done
-                ? 'border-emerald-500 bg-emerald-500 text-white'
+                ? 'border-success bg-success text-accent-fg'
                 : 'border-border group-hover/toggle:border-accent',
             )}
           >
@@ -143,7 +143,7 @@ export function ItemCard({
                 <span
                   className={cn(
                     'inline-flex items-center gap-1 text-[0.6875rem] font-medium',
-                    overdue ? 'text-rose-600 dark:text-rose-400' : 'text-muted',
+                    overdue ? 'text-danger' : 'text-muted',
                   )}
                 >
                   {due}

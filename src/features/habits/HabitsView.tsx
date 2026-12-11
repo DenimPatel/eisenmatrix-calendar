@@ -33,15 +33,15 @@ const DAYS = WEEKS * 7;
 /** Shared shade mapping so the legend and the heatmap can never drift apart. */
 function intensityClass(intensity: number): string {
   if (intensity <= 0) return 'bg-border';
-  if (intensity === 1) return 'bg-emerald-200 dark:bg-emerald-900';
-  if (intensity === 2) return 'bg-emerald-300 dark:bg-emerald-800';
-  if (intensity === 3) return 'bg-emerald-500 dark:bg-emerald-600';
-  return 'bg-emerald-600 dark:bg-emerald-400';
+  if (intensity === 1) return 'bg-success/25';
+  if (intensity === 2) return 'bg-success/50';
+  if (intensity === 3) return 'bg-success/75';
+  return 'bg-success';
 }
 
 const INTENSITY_LEVELS = [0, 1, 2, 3, 4] as const;
 
-const RESTED_CLASS = 'bg-amber-200 dark:bg-amber-800';
+const RESTED_CLASS = 'bg-warning/40';
 
 function HeatmapLegend() {
   return (
@@ -204,7 +204,7 @@ export function HabitsView() {
                       className={cn(
                         'flex h-10 w-10 items-center justify-center rounded-full border text-sm font-bold transition-colors',
                         doneToday
-                          ? 'border-emerald-500 bg-emerald-500 text-white'
+                          ? 'border-success bg-success text-accent-fg'
                           : 'border-border text-muted hover:border-accent',
                         !scheduledToday && 'cursor-not-allowed opacity-50',
                       )}
@@ -307,7 +307,7 @@ export function HabitsView() {
                                 isCount &&
                                   count > 0 &&
                                   count < period.target &&
-                                  'opacity-60 ring-1 ring-emerald-700',
+                                  'opacity-60 ring-1 ring-success-fg',
                               )}
                             />
                           );
@@ -325,7 +325,7 @@ export function HabitsView() {
                               className={cn(
                                 'h-3.5 w-3.5 rounded-sm focus:outline-none focus:ring-1 focus:ring-accent',
                                 intensityClass(count),
-                                partial && 'opacity-60 ring-1 ring-emerald-700',
+                                partial && 'opacity-60 ring-1 ring-success-fg',
                               )}
                             />
                           );
