@@ -1,0 +1,23 @@
+/* Styles for the <noscript> fallback (index.html). External so the CSP
+   meta tag can keep style-src 'self' without 'unsafe-inline'. */
+.noscript-wrap {
+  max-width: 32rem;
+  margin: 4rem auto;
+  padding: 0 1.5rem;
+  font-family: system-ui, sans-serif;
+  line-height: 1.6;
+}
+
+.noscript-title {
+  font-size: 1.25rem;
+  font-weight: 600;
+  margin-bottom: 0.75rem;
+}
+
+.noscript-text {
+  margin-bottom: 0.75rem;
+}
+
+.noscript-link {
+  text-decoration: underline;
+}
