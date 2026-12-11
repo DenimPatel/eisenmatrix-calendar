@@ -373,6 +373,40 @@ describe('TodayView truncated sections', () => {
     await mounted.unmount();
   });
 
+  it('lists overdue items older than 45 days with a true +N more count (#71)', async () => {
+    const sixtyDaysAgo = formatISODate(addDays(new Date(), -60));
+    const fortySixDaysAgo = formatISODate(addDays(new Date(), -46));
+    await db.items.bulkPut([
+      createItem({ kind: 'task', title: 'Ancient overdue', start: sixtyDaysAgo }),
+      createItem({ kind: 'task', title: 'Just past the old cap', start: fortySixDaysAgo }),
+      ...Array.from({ length: 5 }, (_, i) =>
+        createItem({
+          kind: 'task',
+          title: `Recent overdue ${i}`,
+          start: formatISODate(addDays(new Date(), -1)),
+        }),
+      ),
+    ]);
+    const mounted = await mount(<TodayView />);
+
+    await waitForText(mounted.host, 'Overdue7');
+    const section = sectionByTitle(mounted.host, 'Overdue');
+    expect(section?.querySelector('h2')?.textContent).toBe('Overdue7');
+    expect(moreButton(section)?.textContent).toBe('+1 more');
+
+    await act(async () => {
+      moreButton(section)!.click();
+    });
+    const expanded = sectionByTitle(mounted.host, 'Overdue');
+    expect(expanded?.textContent).toContain('Ancient overdue');
+    expect(expanded?.textContent).toContain('Just past the old cap');
+    expect(countText(expanded, 'Recent overdue ')).toBe(5);
+    expect(countText(expanded, 'Ancient overdue')).toBe(1);
+    expect(countText(expanded, 'Just past the old cap')).toBe(1);
+
+    await mounted.unmount();
+  });
+
   it('caps bills due soon at 6 and reveals the rest', async () => {
     const today = todayKey();
     await db.items.bulkPut(
