@@ -44,6 +44,13 @@ function subscribeItems(listener: () => void): () => void {
     if (itemsListeners.size === 0) {
       itemsSubscription?.unsubscribe();
       itemsSubscription = null;
+      // No consumer is mounted: drop the snapshot so the next mount starts from
+      // empty and waits for the fresh query instead of rendering rows that may
+      // have been deleted or replaced while nothing was listening.
+      itemsSource = EMPTY_ITEMS;
+      visibleItems = null;
+      archivedItems = null;
+      itemsError = null;
     }
   };
 }
