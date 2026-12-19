@@ -19,9 +19,10 @@ describe('useTodayKey', () => {
   afterEach(() => vi.useRealTimers());
   it.each<() => Promise<void>>([
     async () => void vi.advanceTimersByTime(30_000),
-    async () =>
-      void (vi.setSystemTime(new Date('2026-07-22T00:00:00')),
-      document.dispatchEvent(new Event('visibilitychange'))),
+    async () => {
+      vi.setSystemTime(new Date('2026-07-22T00:00:00'));
+      document.dispatchEvent(new Event('visibilitychange'));
+    },
   ])('rolls over at local midnight exactly once', async (drive) => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-07-21T23:59:30'));
@@ -43,11 +44,10 @@ describe('useTodayKey', () => {
     await mounted.unmount();
     expect(vi.getTimerCount()).toBe(0);
     vi.setSystemTime(new Date('2026-07-22T01:00:00'));
-    await act(
-      async () =>
-        void (vi.advanceTimersByTime(60_000),
-        document.dispatchEvent(new Event('visibilitychange'))),
-    );
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
     const actWarnings = spy.mock.calls.filter((call) =>
       call.some((arg) => typeof arg === 'string' && arg.includes('not wrapped in act')),
     );
