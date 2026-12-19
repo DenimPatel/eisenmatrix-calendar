@@ -23,6 +23,7 @@ const { liveQuery } = vi.hoisted(() => ({
     queries: [] as Array<() => unknown>,
     observers: new Set<LiveQueryObserver>(),
     executions: 0,
+    deferEmit: false,
   },
 }));
 
@@ -44,7 +45,7 @@ vi.mock('dexie', async (importOriginal) => {
           let closed = false;
           liveQuery.observers.add(observer);
           liveQuery.executions += 1;
-          observer.next?.(liveQuery.result);
+          if (!liveQuery.deferEmit) observer.next?.(liveQuery.result);
           return {
             get closed() {
               return closed;
@@ -196,6 +197,7 @@ beforeEach(() => {
   liveQuery.calls = [];
   liveQuery.queries = [];
   liveQuery.executions = 0;
+  liveQuery.deferEmit = false;
 });
 
 describe('useItems identity', () => {
@@ -343,6 +345,22 @@ describe('shared items query', () => {
     expect(liveQuery.queries).toHaveLength(2);
     expect(latest(remounted.values).map((entry) => entry.title)).toEqual(['Alpha', 'Beta']);
     await remounted.unmount();
+  });
+
+  it('starts from empty after the last consumer unmounts, not from the previous snapshot', async () => {
+    const first = await renderValueProbe(() => useItems());
+    expect(latest(first.values).map((entry) => entry.title)).toEqual(['Alpha', 'Beta']);
+    await first.unmount();
+
+    // Hold the query's first emission so the mount's initial render is observable.
+    liveQuery.deferEmit = true;
+    liveQuery.result = [item('9', 'Fresh')];
+    const second = await renderValueProbe(() => useItems());
+    expect(latest(second.values)).toEqual([]);
+
+    await emitItems([item('9', 'Fresh')]);
+    expect(latest(second.values).map((entry) => entry.title)).toEqual(['Fresh']);
+    await second.unmount();
   });
 });
 
